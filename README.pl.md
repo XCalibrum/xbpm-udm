@@ -3,6 +3,8 @@
 Dodatek do [XBPM](https://github.com/XCalibrum/abpm). Pokazuje urządzenia podłączone do serwera XBPM, AI proponuje
 dla wybranego urządzenia operacje, a zatwierdzone dostają agenci jako serwer MCP.
 
+**Wymaga XBPM 0.4.4 lub nowszego.**
+
 ## Wymagania
 
 XBPM z obsługą dodatków (w Ustawieniach jest zakładka **Dodatki**). Widoczne są urządzenia komputera, na którym

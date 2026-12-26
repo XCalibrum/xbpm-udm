@@ -5,6 +5,8 @@ propose operations for a chosen device and exposes the approved ones to your age
 
 Polski opis: [README.pl.md](README.pl.md).
 
+**Requires XBPM 0.4.4 or newer.**
+
 ## Requirements
 
 XBPM with the add-on host (Settings has an **Add-ons** tab). Devices are those of the computer that runs XBPM.
