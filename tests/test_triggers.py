@@ -16,7 +16,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 
-from udm_addon import events, generator, inputs, listen  # noqa: E402
+from udm_addon import events, generator, helpers, inputs, listen  # noqa: E402
 from udm_addon.executors import DeviceError  # noqa: E402
 from udm_addon.hub import Hub, Previews  # noqa: E402
 
@@ -249,3 +249,51 @@ def test_worker_error_reaches_the_listener(tmp_path):
 
     state = asyncio.run(scenario())
     assert state["error"] and not state["ready"]
+
+
+# ---------------------------------------------------------------- pomoc
+
+
+def test_missing_helper_and_install(tmp_path, monkeypatch):
+    camera = {**NETWORK, "kind": "usb", "info": {"device_class": "Camera"}}
+    monkeypatch.setattr(helpers, "_state", {})
+    monkeypatch.setattr(helpers.sys, "platform", "win32")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(helpers.shutil, "which", lambda name: "winget.exe" if name == "winget" else None)
+    calls = []
+
+    def fake_run(args, **_):
+        calls.append(args)
+        exe = tmp_path / "Microsoft/WinGet/Packages/Gyan.FFmpeg_x/bin/ffmpeg.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"")
+
+    monkeypatch.setattr(helpers.subprocess, "run", fake_run)
+    found = {s["type"]: s["missing"] for s in events.describe(camera)}
+    assert found["device.presence"] == [] and found["camera.motion"][0]["can_install"]
+    with pytest.raises(ValueError):
+        helpers.install("format")
+    helpers.install("ffmpeg")
+    for _ in range(100):
+        if not helpers._state["ffmpeg"]["busy"]:
+            break
+        time.sleep(0.02)
+    assert calls[0][:4] == ["winget.exe", "install", "--id", "Gyan.FFmpeg"]
+    assert helpers._state["ffmpeg"]["error"] is None and helpers.missing("camera.motion") == []
+
+
+def test_advice_is_optional():
+    assert generator.advice('{"triggers": [], "advice": " Zainstaluj sterownik CH340. "}', "triggers") == "Zainstaluj sterownik CH340."
+    assert generator.advice('{"triggers": []}', "triggers") == ""
+    assert "zajęty" in generator.build_help_prompt(SERIAL, "Port zajęty", "nasłuch")
+
+
+def test_offline_install_says_what_to_do(tmp_path, monkeypatch):
+    monkeypatch.setattr(helpers, "_state", {})
+    monkeypatch.setattr(helpers, "find", lambda name: None)
+    monkeypatch.setattr(helpers, "_online", lambda: False)
+    failed = helpers.subprocess.CompletedProcess([], 1, b"0x80072ee7", b"")
+    monkeypatch.setattr(helpers.subprocess, "run", lambda *a, **k: failed)
+    helpers._install("ffmpeg", "winget.exe")
+    error = helpers.missing("camera.motion")[0]["error"]
+    assert "nie ma dostępu do Internetu" in error and "https://ffmpeg.org" in error

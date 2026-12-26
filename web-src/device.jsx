@@ -3,6 +3,7 @@ import { api, humanMessage, ui } from "@xbpm/sdk";
 import { Play, Sparkles, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { Advice, Problem } from "./help";
 import { Status } from "./list";
 import { useTexts } from "./texts";
 import { Triggers } from "./triggers";
@@ -32,7 +33,7 @@ function Details({ op }) {
 /** Próba operacji przez administratora, tym samym wykonawcą co agent. */
 function TryModal({ deviceId, op, onClose }) {
   const t = useTexts();
-  const { Alert, Button, Modal, TextArea } = ui;
+  const { Button, Modal, TextArea } = ui;
   const [args, setArgs] = useState("{}");
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
@@ -59,7 +60,7 @@ function TryModal({ deviceId, op, onClose }) {
   return (
     <Modal open onOpenChange={(o) => !o && onClose()} title={`${t("try")}: ${op.title}`} actions={<Button variant="primary" busy={busy} onClick={run}>{t("run")}</Button>}>
       <div className="space-y-3">
-        {error && <Alert>{error}</Alert>}
+        <Problem deviceId={deviceId} error={error} context={`${t("try")}: ${op.title} (${op.type})`} />
         {op.params.length > 0 && (
           <>
             <p className="text-xs text-muted">{op.params.map((p) => `${p.name}: ${p.type}`).join(", ")}</p>
@@ -185,7 +186,7 @@ export function DevicePage() {
         ...reply.operations.map((op) => ({ op, picked: op.permission === "read" })),
         ...device.operations.filter((o) => !proposed.has(o.name)).map((op) => ({ op, picked: false, gone: true })),
       ];
-      setProposal({ rows, rejected: reply.rejected });
+      setProposal({ rows, rejected: reply.rejected, advice: reply.advice });
     });
 
   const apply = () => {
@@ -242,6 +243,7 @@ export function DevicePage() {
 
       {proposal && (
         <Card title={t("proposal")}>
+          <Advice text={proposal.advice} />
           {proposal.rejected.length > 0 && <p className="text-xs text-warning">{t("rejected", { list: proposal.rejected.join("; ") })}</p>}
           {proposal.rows.map((row, index) => (
             <label key={row.op.name} className="flex items-start gap-2">

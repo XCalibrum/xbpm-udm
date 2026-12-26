@@ -51,6 +51,9 @@ generuje operacje.
 | drukarka systemowa | zmiana stanu |
 | każde | podłączenie i odłączenie |
 
+- Gdy nasłuch albo operacja się nie uda, kliknij **Zapytaj AI, co zrobić**. AI wyjaśni przyczynę i poda kroki. Brakujący
+  ffmpeg w Windows doinstaluje się z Internetu jednym kliknięciem (winget) i nasłuch ruszy sam. Bez Internetu i w innych
+  systemach widać, co zainstalować. Sterowników i innych programów wskazanych przez AI UDM sam nie instaluje.
 - Tu też AI nie pisze kodu: wyzwalacz to źródło, wzór wiersza, np. `T:{temp} H:{hum}`, i warunki.
 - **Tylko w chwili spełnienia** daje jedno zdarzenie przy przekroczeniu progu, a **Najmniejszy odstęp** ogranicza
   częstość. Jeden wyzwalacz daje do 60 zdarzeń na minutę, reszta przepada.

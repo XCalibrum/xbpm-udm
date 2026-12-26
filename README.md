@@ -52,6 +52,9 @@ operations.
 | system printer | state change |
 | any | connected and disconnected |
 
+- When listening or an operation fails, click **Ask AI what to do**. AI explains the cause and gives steps. A missing ffmpeg
+  is installed from the Internet with one click on Windows (winget) and listening starts on its own. Without the Internet
+  and on other systems you see what to install. UDM does not install drivers or other programs that AI points to.
 - AI writes no code here either: a trigger is a source, a line pattern such as `T:{temp} H:{hum}` and conditions.
 - **Only when it becomes true** raises one event when a threshold is crossed, and **Minimum interval** limits how often. One
   trigger raises at most 60 events a minute, the rest is dropped.

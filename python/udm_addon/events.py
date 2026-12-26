@@ -14,7 +14,7 @@ from collections import deque
 from datetime import datetime
 from typing import Any
 
-from udm_addon import operations
+from udm_addon import helpers, operations
 from udm_addon.operations import Invalid
 
 MAX_TRIGGERS = 20
@@ -100,7 +100,7 @@ def describe(device: dict[str, Any]) -> list[dict[str, Any]]:
         fields = list(SOURCES[name][1])
         if name == "camera.motion" and device["kind"] == "network":
             fields += _NETWORK_CAMERA
-        out.append({"type": name, "fields": fields})
+        out.append({"type": name, "fields": fields, "missing": helpers.missing(name)})
     return out
 
 

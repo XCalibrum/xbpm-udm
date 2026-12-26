@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from app.core.errors import DomainError, NotFound
-from udm_addon import discovery, events, executors, generator, operations
+from udm_addon import discovery, events, executors, generator, helpers, operations
 from udm_addon.hub import Hub, Previews
 from udm_addon.store import Store, device_id
 
@@ -69,6 +69,12 @@ class SaveTrigger(BaseModel):
     trigger: dict[str, Any]
     #: ładunek, z którego projektuje się start procesu
     sample: dict[str, Any] | None = None
+
+
+class Help(BaseModel):
+    error: str = Field(min_length=1, max_length=2000)
+    #: co robił administrator, np. nazwa źródła albo operacji
+    context: str = Field(default="", max_length=300)
 
 
 class Attach(BaseModel):
@@ -166,7 +172,7 @@ def create_router(host: Any) -> APIRouter:
         await s.commit()
         store.put(device)
 
-    async def ask(p: Any, prompt: str, system: str, key: str) -> list[Any]:
+    async def ask(p: Any, prompt: str, system: str) -> str:
         choice = store.settings()
         reply = await host.ask_ai(
             prompt, system=system, runtime=choice["runtime"], model=choice["model"], owner_id=p.user_id
@@ -177,8 +183,13 @@ def create_router(host: Any) -> APIRouter:
                 "AI nie odpowiedziała. Sprawdź model w Ustawieniach, zakładka Dodatki.",
                 status_code=502,
             )
+        return str(reply)
+
+    async def propose_with(p: Any, prompt: str, system: str, key: str) -> tuple[list[Any], str]:
+        """Lista propozycji i ewentualna rada AI, czego brakuje do pełnej obsługi."""
+        reply = await ask(p, prompt, system + generator.ADVICE)
         try:
-            return generator.parse(reply, key)
+            return generator.parse(reply, key), generator.advice(reply, key)
         except ValueError as exc:
             raise _bad(str(exc)) from None
 
@@ -261,9 +272,9 @@ def create_router(host: Any) -> APIRouter:
         """Propozycja od AI. Nic nie zapisuje: administrator wybiera, co udostępnić."""
         device = await find(ident)
         prompt = generator.build_prompt(device, body.hint)
-        proposed = await ask(p, prompt, generator.SYSTEM, "operations")
+        proposed, advice = await propose_with(p, prompt, generator.SYSTEM, "operations")
         good, problems = operations.validate_all(proposed, device["kind"])
-        return {"operations": good, "rejected": problems}
+        return {"operations": good, "rejected": problems, "advice": advice}
 
     @router.put("/devices/{ident}/operations")
     async def save(ident: str, body: Operations, p: Any = admin, s: Any = session) -> dict[str, Any]:
@@ -327,6 +338,20 @@ def create_router(host: Any) -> APIRouter:
         store.save_settings(body.runtime, body.model)
         return store.settings()
 
+    @router.post("/devices/{ident}/help")
+    async def explain(ident: str, body: Help, p: Any = admin) -> dict[str, str]:
+        """AI wyjaśnia błąd i podaje kroki. Nic nie wykonuje."""
+        prompt = generator.build_help_prompt(await find(ident), body.error, body.context)
+        return {"text": (await ask(p, prompt, generator.HELP_SYSTEM)).strip()[:6000]}
+
+    @router.post("/helpers/{name}/install", status_code=202)
+    async def install_helper(name: str, _: Any = admin) -> dict[str, bool]:
+        try:
+            helpers.install(name)
+        except ValueError as exc:
+            raise _bad(str(exc)) from None
+        return {"started": True}
+
     # ---------------------------------------------------------------- wyzwalacze
 
     async def triggers_of(s: Any, ident: str | None = None) -> list[dict[str, Any]]:
@@ -383,7 +408,8 @@ def create_router(host: Any) -> APIRouter:
             }
             for i in await triggers_of(s, ident)
         ]
-        return {"available": can_trigger, "sources": events.describe(device), "items": items}
+        sources = await asyncio.to_thread(events.describe, device)
+        return {"available": can_trigger, "sources": sources, "items": items}
 
     @router.post("/devices/{ident}/listen")
     async def listen(ident: str, body: Listen, _: Any = admin) -> dict[str, str]:
@@ -413,7 +439,8 @@ def create_router(host: Any) -> APIRouter:
         device = await find(ident)
         prompt = generator.build_trigger_prompt(device, body.hint, body.source, body.messages)
         good, problems = [], []
-        for raw in (await ask(p, prompt, generator.TRIGGERS_SYSTEM, "triggers"))[: events.MAX_TRIGGERS]:
+        proposed, advice = await propose_with(p, prompt, generator.TRIGGERS_SYSTEM, "triggers")
+        for raw in proposed[: events.MAX_TRIGGERS]:
             try:
                 trigger = events.validate(raw, device)
             except (operations.Invalid, TypeError, AttributeError) as exc:
@@ -421,7 +448,7 @@ def create_router(host: Any) -> APIRouter:
                 problems.append(f"{label}: {exc}")
                 continue
             good.append({"trigger": trigger, **events.try_out(trigger, body.messages, device["name"])})
-        return {"triggers": good, "rejected": problems}
+        return {"triggers": good, "rejected": problems, "advice": advice}
 
     @router.post("/devices/{ident}/triggers/check")
     async def check(ident: str, body: Check, _: Any = admin) -> dict[str, Any]:

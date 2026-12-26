@@ -148,6 +148,13 @@ const PL = {
   "start": "Uruchom nasłuch",
   "stop": "Zatrzymaj",
   "removed_triggers": "Znikną wyzwalacze razem z dziennikiem zdarzeń: {list}",
+  "help_ask": "Zapytaj AI, co zrobić",
+  "help_busy": "AI szuka przyczyny…",
+  "help_title": "Rada AI",
+  "helper_missing": "To źródło wymaga programu {name}, którego nie ma na serwerze XBPM.",
+  "helper_install": "Doinstaluj {name} i nasłuchuj",
+  "helper_installing": "Instaluję {name} z Internetu, nasłuch ruszy sam…",
+  "helper_manual": "Zainstaluj ręcznie na serwerze XBPM:",
 };
 
 const EN = {
@@ -297,6 +304,13 @@ const EN = {
   "start": "Start listening",
   "stop": "Stop",
   "removed_triggers": "Triggers to be removed with their event logs: {list}",
+  "help_ask": "Ask AI what to do",
+  "help_busy": "AI is looking for the cause…",
+  "help_title": "AI advice",
+  "helper_missing": "This source needs {name}, which is not installed on the XBPM server.",
+  "helper_install": "Install {name} and listen",
+  "helper_installing": "Installing {name} from the Internet, listening will start on its own…",
+  "helper_manual": "Install it by hand on the XBPM server:",
 };
 
 export function useTexts() {

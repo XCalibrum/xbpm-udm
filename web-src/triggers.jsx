@@ -2,8 +2,9 @@
 /** Wyzwalacze urządzenia: nasłuch na żywo, propozycje AI z odebranych komunikatów i zapis usługi wyzwalającej XBPM. */
 import { api, humanMessage, ui } from "@xbpm/sdk";
 import { Ear, Pencil, Plus, Send, Sparkles, Square, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { Advice, Missing, Problem } from "./help";
 import { useTexts } from "./texts";
 
 const STATE_TONE = { connected: "text-success", connecting: "text-warning", stopped: "text-muted", error: "text-danger" };
@@ -143,7 +144,7 @@ function Editor({ base, draft, setDraft, messages, busy, onSave, onCancel }) {
 
 export function Triggers({ device, onConsent }) {
   const t = useTexts();
-  const { Alert, Button, Card, LinkButton, Segmented, Switch, TextArea } = ui;
+  const { Button, Card, LinkButton, Segmented, Switch, TextArea } = ui;
   const base = `/x/udm/devices/${device.id}`;
   const [info, setInfo] = useState(null);
   const [type, setType] = useState("");
@@ -159,6 +160,8 @@ export function Triggers({ device, onConsent }) {
   const [saved, setSaved] = useState(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState(null);
+  /** nasłuch ruszy sam, gdy doinstaluje się brakujący program */
+  const [installing, setInstalling] = useState(false);
 
   const load = useCallback(async () => {
     const data = await api(`${base}/triggers`);
@@ -225,7 +228,16 @@ export function Triggers({ device, onConsent }) {
     }
   };
 
-  if (!info) return error ? <Alert>{error}</Alert> : null;
+  const problem = <Problem deviceId={device.id} error={error} context={type && `${t("triggers")}: ${t(`source.${type}`)}`} />;
+  const missing = info?.sources.find((s) => s.type === type)?.missing ?? [];
+  const waiting = missing.some((m) => m.busy);
+  const startRef = useRef(null);
+  useEffect(() => {
+    if (!installing || waiting) return;
+    setInstalling(false);
+    if (!missing.length) void startRef.current?.();
+  }, [installing, waiting, missing.length]);
+  if (!info) return problem;
   if (!info.available)
     return (
       <Card title={t("triggers")}>
@@ -234,7 +246,7 @@ export function Triggers({ device, onConsent }) {
     );
   const source = info.sources.find((s) => s.type === type);
   const keyboard = device.kind === "input" && device.info.input === "keyboard";
-  const blocked = type.startsWith("input.") && keyboard && !device.allow_keys;
+  const blocked = (type.startsWith("input.") && keyboard && !device.allow_keys) || missing.some((m) => !m.can_install);
 
   const listen = () =>
     run("listen", async () => {
@@ -245,6 +257,15 @@ export function Triggers({ device, onConsent }) {
       setSaved(null);
       setLive({ id, ready: false });
     });
+  startRef.current = listen;
+  const start = () =>
+    missing.length
+      ? run("listen", async () => {
+          for (const { name } of missing) await api(`/x/udm/helpers/${name}/install`, { method: "POST" });
+          await load();
+          setInstalling(true);
+        })
+      : listen();
   const propose = () =>
     run("propose", async () => {
       const body = { hint, source: messages.length ? heard : null, messages: messages.map((m) => m.message) };
@@ -279,7 +300,7 @@ export function Triggers({ device, onConsent }) {
   return (
     <>
       <Card title={t("triggers")} info={t("triggers_info")}>
-        {error && <Alert>{error}</Alert>}
+        {problem}
         {saved && (
           <p role="status" className="text-sm text-success">
             {t("trigger_saved", { event: saved.event })}{" "}
@@ -303,7 +324,7 @@ export function Triggers({ device, onConsent }) {
                   {t("event_name")}: {item.event_name}
                 </p>
                 {summary(item.trigger)}
-                {item.listener?.error && <p className="text-xs text-danger">{item.listener.error}</p>}
+                <Problem deviceId={device.id} error={item.listener?.error} context={`${t("triggers")}: ${t(`source.${item.trigger.source.type}`)}`} />
               </div>
               <Button variant="ghost" onClick={() => void run("toggle", async () => { await api(`/trigger-services/${item.id}/${item.enabled ? "stop" : "start"}`, { method: "POST" }); await load(); })}>
                 {t(item.enabled ? "stop" : "start")}
@@ -325,6 +346,7 @@ export function Triggers({ device, onConsent }) {
             label={t("source")}
             value={type}
             onChange={(next) => {
+              setInstalling(false);
               setType(next);
               setConfig(defaults(info.sources.find((s) => s.type === next)));
             }}
@@ -334,6 +356,7 @@ export function Triggers({ device, onConsent }) {
         <p className="text-xs text-muted">{t(`source_info.${type}`)}</p>
         {keyboard && <Switch label={t("allow_keys")} info={t("allow_keys_info")} checked={Boolean(device.allow_keys)} onChange={onConsent} />}
         {source && <SourceFields key={type} device={device} source={source} config={config} onChange={setConfig} />}
+        <Missing items={source?.missing} />
         <div className="flex flex-wrap items-center gap-2">
           {live ? (
             <Button onClick={() => setLive(null)}>
@@ -341,9 +364,9 @@ export function Triggers({ device, onConsent }) {
               {t("listen_stop")}
             </Button>
           ) : (
-            <Button variant="primary" busy={busy === "listen"} disabled={blocked} onClick={listen}>
+            <Button variant="primary" busy={busy === "listen" || installing} disabled={blocked} onClick={start}>
               <Ear size={14} aria-hidden />
-              {t("listen")}
+              {missing.length && !blocked ? t("helper_install", { name: missing.map((m) => m.name).join(", ") }) : t("listen")}
             </Button>
           )}
           {live && (
@@ -378,6 +401,7 @@ export function Triggers({ device, onConsent }) {
       {proposal && (
         <Card title={t("proposal")}>
           {proposal.rejected.length > 0 && <p className="text-xs text-warning">{t("rejected", { list: proposal.rejected.join("; ") })}</p>}
+          <Advice text={proposal.advice} />
           {!proposal.triggers.length && <p className="text-sm text-muted">{t("no_proposals")}</p>}
           {proposal.triggers.map((p) => (
             <div key={p.trigger.name + p.trigger.event_name} className="flex items-start gap-2">

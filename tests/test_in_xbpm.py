@@ -131,7 +131,16 @@ async def test_device_message_becomes_an_event(client, container, monkeypatch):
 
     proposal = await client.post(f"{base}/triggers/propose", json={"source": source, "messages": messages})
     assert proposal.status_code == 200, proposal.text
-    assert proposal.json()["rejected"]
+    assert proposal.json()["rejected"] and proposal.json()["advice"] == ""
+
+    async def helpful_ai(prompt, *args, **kwargs):
+        assert "Port zajęty" in prompt
+        return "1. Zamknij inny program."
+
+    monkeypatch.setattr(container.runs, "complete", helpful_ai)
+    helped = await client.post(f"{base}/help", json={"error": "Port zajęty", "context": "nasłuch"})
+    assert helped.json()["text"] == "1. Zamknij inny program."
+    assert (await client.post("/api/x/udm/helpers/inny/install")).status_code == 422
     first = proposal.json()["triggers"][0]
     assert first["matches"] == [1] and first["sample"]["temp"] == 95
 

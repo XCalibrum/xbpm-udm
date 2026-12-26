@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import socket
 import subprocess
 import sys
@@ -24,7 +23,7 @@ if __package__ in (None, ""):
     sys.path[:0] = [str(_ADDON / "python")]
     sys.path.append(str(_ADDON / "site"))
 
-from udm_addon import discovery, events, executors, inputs
+from udm_addon import discovery, events, executors, helpers, inputs
 from udm_addon.executors import DeviceError
 
 Emit = Callable[[dict[str, Any]], None]
@@ -214,7 +213,7 @@ def camera_input(device: dict[str, Any], config: dict[str, Any]) -> list[str]:
 
 
 def watch_frames(source: list[str], area: float, emit: Emit, ready: Ready) -> None:
-    exe = shutil.which("ffmpeg")
+    exe = helpers.find("ffmpeg")
     if not exe:
         raise DeviceError("Wykrywanie ruchu wymaga programu ffmpeg na serwerze XBPM.")
     size = WIDTH * HEIGHT
