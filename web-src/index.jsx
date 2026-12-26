@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+/** Interfejs dodatku UDM: `Page` (menu MCP → UDM) i `Settings` (Ustawienia → Dodatki). */
+import { api, humanMessage, t as hostText, ui } from "@xbpm/sdk";
+import { useEffect, useState } from "react";
+import { Route, Routes } from "react-router-dom";
+import { DevicePage } from "./device";
+import { DeviceList } from "./list";
+import { useTexts } from "./texts";
+
+const RUNTIMES = ["claude-cli", "copilot-cli", "cursor-cli", "openai-compatible"];
+
+export function Page() {
+  return (
+    <Routes>
+      <Route index element={<DeviceList />} />
+      <Route path=":deviceId" element={<DevicePage />} />
+    </Routes>
+  );
+}
+
+export function Settings() {
+  const t = useTexts();
+  const { Alert, Card, ModelField, Segmented } = ui;
+  const [value, setValue] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    api("/x/udm/settings").then(setValue, (e) => setError(humanMessage(e)));
+  }, []);
+  const save = (next) => {
+    setError(null);
+    api("/x/udm/settings", { method: "PUT", body: next }).then(setValue, (e) => setError(humanMessage(e)));
+  };
+  // trasy dodatku widzi tylko administrator serwera, inni dostają komunikat o braku uprawnień
+  if (!value) return error ? <Alert>{error}</Alert> : null;
+  return (
+    <Card title={t("model")}>
+      {error && <Alert>{error}</Alert>}
+      <p className="text-sm text-muted">{t("model_runtime")}</p>
+      <Segmented
+        label={t("model_runtime")}
+        value={value.runtime || "system"}
+        onChange={(runtime) => save({ runtime: runtime === "system" ? "" : runtime, model: "" })}
+        options={[{ value: "system", label: t("model_system") }, ...RUNTIMES.map((r) => ({ value: r, label: hostText(`agent.runtime.${r}`) }))]}
+      />
+      {value.runtime && <ModelField label={t("model_name")} runtime={value.runtime} value={value.model || null} onChange={(model) => save({ runtime: value.runtime, model: model ?? "" })} />}
+    </Card>
+  );
+}
