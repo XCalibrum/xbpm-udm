@@ -6,6 +6,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import logging
+import re
 import shutil
 import socket
 import subprocess
@@ -14,6 +15,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
+
+from udm_addon import inputs
 
 log = logging.getLogger("abpm.udm")
 
@@ -112,16 +115,43 @@ def serial_ports() -> list[dict[str, Any]]:
     return out
 
 
+def input_devices() -> list[dict[str, Any]]:
+    """Myszy, klawiatury i czytniki działające jak klawiatura."""
+    out = []
+    for d in inputs.devices():
+        label = "Mysz" if d["input"] == "mouse" else "Klawiatura"
+        ident = f"{label} {d['vid']}:{d['pid']}" if d["vid"] and d["pid"] else label
+        name = f"{d['product']} ({label.lower()})" if d["product"] else ident
+        out.append(
+            _device(
+                "input", d.get("stable", d["path"]).upper(), name, d["path"],
+                input=d["input"], vid=d["vid"], pid=d["pid"],
+            )
+        )
+    return out
+
+
 def _windows_usb() -> list[dict[str, Any]]:
     script = (
         "Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'USB\\*' } | "
         "Select-Object FriendlyName,InstanceId,Class,Manufacturer,Status | ConvertTo-Json -Compress"
     )
     out = []
-    for row in _json_rows(powershell(script)):
+    cameras = set()
+    for row in sorted(_json_rows(powershell(script)), key=lambda r: str(r.get("InstanceId", ""))):
         instance, name = str(row.get("InstanceId", "")), str(row.get("FriendlyName") or "")
+        camera = row.get("Class") == "Camera"
+        if camera:  # kamera laptopa bywa częścią urządzenia złożonego, a druga część to czujnik podczerwieni
+            ident = re.sub(r"&MI_\w+", "", instance).rsplit("&", 2)[0]
+            if ident in cameras:
+                continue
+            cameras.add(ident)
         # koncentratory i części urządzeń złożonych to nie osobne urządzenia; porty COM są na liście szeregowej
-        if row.get("Class") in ("USB", "Ports", "HIDClass") or "&MI_" in instance or "hub" in name.lower():
+        if (
+            row.get("Class") in ("USB", "Ports", "HIDClass", "Mouse", "Keyboard")
+            or ("&MI_" in instance and not camera)
+            or "hub" in name.lower()
+        ):
             continue
         out.append(
             _device(
@@ -151,7 +181,10 @@ def _linux_usb() -> list[dict[str, Any]]:
             continue
         ident = f"{read('idVendor')}:{read('idProduct')}:{read('serial') or folder.name}"
         out.append(
-            _device("usb", ident, read("product"), folder.name, manufacturer=read("manufacturer"))
+            _device(
+                "usb", ident, read("product"), folder.name, manufacturer=read("manufacturer"),
+                device_class="Camera" if any(folder.glob("*/video4linux/video*")) else "",
+            )
         )
     return out
 
@@ -217,17 +250,33 @@ def _safe(source: Any) -> list[dict[str, Any]]:
         return []
 
 
+def _sources() -> dict[str, Any]:
+    if sys.platform == "win32":
+        usb, printer = _windows_usb, _windows_printers
+    elif sys.platform == "darwin":
+        usb, printer = _mac_usb, _cups_printers
+    else:
+        usb, printer = _linux_usb, _cups_printers
+    return {"serial": serial_ports, "usb": usb, "printer": printer, "input": input_devices}
+
+
+def is_present(device: dict[str, Any]) -> bool:
+    """Czy urządzenie jest teraz podłączone. Nieudane sprawdzenie zgłasza błąd, bo to nie odłączenie."""
+    if device["kind"] == "network":
+        ports = (device.get("info") or {}).get("ports") or list(NETWORK_PORTS)
+        address = resolve_private(device["address"])
+        with ThreadPoolExecutor(len(ports)) as pool:
+            return any(pool.map(lambda p: port_open(address, p, 2), ports))
+    found = _sources()[device["kind"]]()
+    return any(d["key"] == device["key"] and d.get("online", True) for d in found)
+
+
 def local_devices(refresh: bool = False) -> list[dict[str, Any]]:
     """Urządzenia obecne teraz. ``online`` domyślnie prawda, bo system je widzi."""
     global _cache
     if not refresh and _cache and time.monotonic() - _cache[0] < CACHE_SECONDS:
         return _cache[1]
-    if sys.platform == "win32":
-        sources = [serial_ports, _windows_usb, _windows_printers]
-    elif sys.platform == "darwin":
-        sources = [serial_ports, _mac_usb, _cups_printers]
-    else:
-        sources = [serial_ports, _linux_usb, _cups_printers]
+    sources = list(_sources().values())
     with ThreadPoolExecutor(len(sources)) as pool:
         found = [d for rows in pool.map(_safe, sources) for d in rows]
     for device in found:

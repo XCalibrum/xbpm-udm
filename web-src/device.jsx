@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Status } from "./list";
 import { useTexts } from "./texts";
+import { Triggers } from "./triggers";
 
 const TONE = { read: "text-success", control: "text-warning", critical: "text-danger" };
 
@@ -168,12 +169,12 @@ export function DevicePage() {
     });
 
   /** Przed każdą zmianą, która coś usuwa, pokazujemy, z których skilli zniknie. */
-  const confirmRemoval = (names, action) =>
+  const confirmRemoval = (names, action, triggers = []) =>
     run("usage", async () => {
-      if (!names.length) return action();
+      if (!names.length && !triggers.length) return action();
       const usage = await api(`${base}/usage`);
       const skills = usage.skills.filter((s) => !s.tools || s.tools.some((n) => names.includes(n)));
-      setPending({ names, skills, agents: usage.agents, action });
+      setPending({ names, triggers, skills, agents: usage.agents, action });
     });
 
   const generate = () =>
@@ -193,6 +194,12 @@ export function DevicePage() {
     return confirmRemoval(device.operations.map((o) => o.name).filter((n) => !kept.has(n)), () => save(operations));
   };
 
+  const askForget = () =>
+    run("usage", async () => {
+      const { items } = await api(`${base}/triggers`);
+      await confirmRemoval(device.operations.map((o) => o.name), () => run("forget", forget), items.map((i) => i.name));
+    });
+
   const forget = async () => {
     await api(base, { method: "DELETE" });
     navigate("/addons/udm", { replace: true });
@@ -203,7 +210,7 @@ export function DevicePage() {
       title={device.name}
       crumbs={[{ label: "UDM", to: "/addons/udm" }]}
       actions={
-        <Button variant="ghost" onClick={() => void confirmRemoval(device.operations.map((o) => o.name), () => run("forget", forget))}>
+        <Button variant="ghost" onClick={() => void askForget()}>
           <Trash2 size={14} aria-hidden />
           {t("forget")}
         </Button>
@@ -285,6 +292,8 @@ export function DevicePage() {
 
       {device.mcp_server_id && <Skills key={device.mcp_server_id} device={device} />}
 
+      <Triggers key={device.id} device={device} onConsent={(allow_keys) => void change({ allow_keys })} />
+
       {trying && <TryModal deviceId={deviceId} op={trying} onClose={() => setTrying(null)} />}
 
       {pending && (
@@ -306,7 +315,8 @@ export function DevicePage() {
           }
         >
           <div className="space-y-2 text-sm">
-            <p>{t("removed", { list: pending.names.join(", ") })}</p>
+            {pending.names.length > 0 && <p>{t("removed", { list: pending.names.join(", ") })}</p>}
+            {pending.triggers.length > 0 && <p>{t("removed_triggers", { list: pending.triggers.join(", ") })}</p>}
             {pending.skills.length ? (
               <>
                 <p>{t("from_skills")}</p>

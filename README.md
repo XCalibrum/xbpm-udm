@@ -1,11 +1,12 @@
 # XBPM UDM (Universal Device Manager)
 
 An add-on for [XBPM](https://github.com/XCalibrum/abpm). It lists the devices connected to the XBPM server, lets AI
-propose operations for a chosen device and exposes the approved ones to your agents as an MCP server.
+propose operations for a chosen device and exposes the approved ones to your agents as an MCP server. Messages from a
+device can also start processes.
 
 Polski opis: [README.pl.md](README.pl.md).
 
-**Requires XBPM 0.4.4 or newer.**
+**Requires XBPM 0.4.4 or newer.** Triggers need a version with add-on events, otherwise their card says so.
 
 ## Requirements
 
@@ -23,13 +24,44 @@ operations.
 
 ## Use
 
-1. Open **MCP → UDM**. You see serial ports, USB devices and system printers with their online state. Network devices
+1. Open **MCP → UDM**. You see serial ports, USB devices, mice, keyboards and system printers with their online state. Network devices
    are added by address or found by scanning a local `/24` network.
 2. Open a device, optionally describe it (model, firmware, what you need) and click **Generate operations**.
 3. Review what would be sent to the device, select operations and save. UDM registers an MCP server for the device.
 4. Under **Skills with access** attach the device to a skill. Agents with that skill get its tools. Share the skill
    the usual XBPM way to give other people access.
 5. Regenerate or delete operations at any time. Before anything disappears you see the affected skills and agents.
+
+## Triggers: start a process from a device
+
+1. Open the device, in **Triggers** choose the source and click **Listen**. Use the device: click the mouse, scan a code,
+   move in front of the camera. Every message appears in the format in which it arrived.
+2. Click **Create trigger** next to a message, or describe what you need and click **Propose triggers**. AI uses the
+   received messages. You see how many of them match and exactly what the process will receive.
+3. Save. The trigger is an ordinary XBPM trigger service (with a log, start and stop, and a test event) and the message is
+   already its sample.
+4. In a process choose the **Event** start with the name of the event and design how it is handled.
+
+| Device | Sources |
+|---|---|
+| serial port | lines the device sends, state change |
+| network | state change, TCP lines, camera motion (RTSP or HTTP without a password) |
+| mouse | buttons and wheel |
+| keyboard, barcode or card reader | scanned code, single key |
+| USB camera | motion |
+| system printer | state change |
+| any | connected and disconnected |
+
+- AI writes no code here either: a trigger is a source, a line pattern such as `T:{temp} H:{hum}` and conditions.
+- **Only when it becomes true** raises one event when a threshold is crossed, and **Minimum interval** limits how often. One
+  trigger raises at most 60 events a minute, the rest is dropped.
+- Listening to keys is off until the administrator allows it for that device. Never allow it for a keyboard someone types
+  on, because passwords would end up in the event log.
+- Camera motion needs [ffmpeg](https://ffmpeg.org) on the XBPM server. Frames are compared in memory, not stored and not sent
+  to AI.
+- Mouse and keys work on Windows, when XBPM runs in a user session (not as a service), and on Linux, when the XBPM user is
+  in the `input` group.
+- A serial port is in use while a trigger listens to it, so operations on the same port fail until you stop the trigger.
 
 ## What can be executed
 
@@ -51,14 +83,16 @@ Safety rules:
   can change the device even when it is labelled as read.
 
 Tested with automated tests, fake network devices and a real office printer on Windows (state and queue). Serial
-devices, printing, and Linux and macOS have not been tried on real hardware.
+devices, printing, and Linux and macOS have not been tried on real hardware. Triggers were tested on a fake TCP device and
+a synthetic camera picture, and on Windows the listener attached to a real mouse. Real cameras, readers and serial devices
+have not been tried.
 
 ## Development
 
 ```
 npm install
 npm run pack                 # web/index.js and dist/xbpm-udm.zip
-python -m pytest tests/test_operations.py
+python -m pytest tests/test_operations.py tests/test_triggers.py
 ```
 
 `tests/test_in_xbpm.py` runs the whole flow inside XBPM (see the file header).

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { api, humanMessage, ui } from "@xbpm/sdk";
-import { Cable, Network, Plus, Printer, Radar, RefreshCw, Usb } from "lucide-react";
+import { Cable, Mouse, Network, Plus, Printer, Radar, RefreshCw, Usb } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTexts } from "./texts";
 
-export const ICONS = { serial: Cable, usb: Usb, printer: Printer, network: Network };
+export const ICONS = { serial: Cable, usb: Usb, printer: Printer, network: Network, input: Mouse };
 
 export function Status({ online }) {
   const t = useTexts();

@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 from udm_addon import discovery, operations
 
 MAX_REPLY = 60_000
+BUSY_PORT = "Port może być zajęty przez inny program albo przez nasłuch wyzwalacza."
 
 
 class DeviceError(RuntimeError):
@@ -36,7 +37,11 @@ def run(device: dict[str, Any], op: dict[str, Any], args: Any) -> Any:
     handler = HANDLERS[op["type"]]
     try:
         return handler(device, op["config"], clean)
+    except PermissionError as exc:
+        raise DeviceError(f"Brak dostępu do urządzenia. {BUSY_PORT}") from exc
     except (OSError, HTTPException, subprocess.TimeoutExpired) as exc:
+        if op["type"].startswith("serial."):
+            raise DeviceError(f"Urządzenie nie odpowiada: {exc}. {BUSY_PORT}") from exc
         raise DeviceError(f"Urządzenie nie odpowiada: {exc}") from exc
 
 
@@ -47,7 +52,7 @@ def _info(device: dict[str, Any], config: dict[str, Any], args: dict[str, Any]) 
 # ---------------------------------------------------------------- port szeregowy
 
 
-def _port_of(device: dict[str, Any]) -> str:
+def port_of(device: dict[str, Any]) -> str:
     """Port mógł dostać inny numer po przełączeniu kabla: szukamy po numerze seryjnym."""
     serial_number = (device.get("info") or {}).get("serial_number")
     for found in discovery.serial_ports():
@@ -60,7 +65,7 @@ def _serial(device: dict[str, Any], config: dict[str, Any], args: dict[str, Any]
     import serial
 
     wait = config["wait_ms"] / 1000
-    with serial.Serial(_port_of(device), config["baud"], timeout=0.2, write_timeout=3) as port:
+    with serial.Serial(port_of(device), config["baud"], timeout=0.2, write_timeout=3) as port:
         if "send" in config:
             port.reset_input_buffer()
             command = operations.render_command(config["send"], args)

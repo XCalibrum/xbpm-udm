@@ -24,7 +24,7 @@ LINE_ENDINGS = ("\n", "\r\n", "\r", "")
 
 #: typ operacji → rodzaje urządzeń, które ją obsługują, i opis konfiguracji dla AI
 TYPES: dict[str, tuple[tuple[str, ...], str]] = {
-    "device.info": (("serial", "usb", "printer", "network"), "Informacje o urządzeniu. config: {}"),
+    "device.info": (("serial", "usb", "printer", "network", "input"), "Informacje o urządzeniu. config: {}"),
     "serial.exchange": (
         ("serial",),
         "Wysyła komendę na port szeregowy i czyta odpowiedź. config: {baud, send, line_ending, wait_ms, until}",
@@ -113,7 +113,7 @@ def _config(kind: str, raw: dict[str, Any]) -> dict[str, Any]:
         out["port"] = _int(raw.get("port"), 1, 65535, "port")
     if kind.startswith("ipp."):
         out["port"] = _int(raw.get("port", 631), 1, 65535, "port")
-        out["path"] = _path(raw.get("path", "/ipp/print"))
+        out["path"] = clean_path(raw.get("path", "/ipp/print"))
     if kind == "http.request":
         scheme, method = raw.get("scheme", "http"), str(raw.get("method", "GET")).upper()
         if scheme not in ("http", "https") or method not in METHODS:
@@ -122,7 +122,7 @@ def _config(kind: str, raw: dict[str, Any]) -> dict[str, Any]:
             "scheme": scheme,
             "method": method,
             "port": _int(raw.get("port", 443 if scheme == "https" else 80), 1, 65535, "port"),
-            "path": _path(raw.get("path")),
+            "path": clean_path(raw.get("path")),
         }
         for field in ("query", "body"):
             value = raw.get(field)
@@ -133,7 +133,7 @@ def _config(kind: str, raw: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _path(value: Any) -> str:
+def clean_path(value: Any) -> str:
     if (
         not isinstance(value, str)
         or not value.startswith("/")
@@ -266,7 +266,7 @@ def check_args(op: dict[str, Any], args: Any) -> dict[str, Any]:
     return out
 
 
-def _text(value: Any) -> str:
+def as_text(value: Any) -> str:
     return ("true" if value else "false") if isinstance(value, bool) else str(value)
 
 
@@ -275,12 +275,12 @@ def render_command(template: str, args: dict[str, Any]) -> str:
     for value in args.values():
         if isinstance(value, str) and not value.isprintable():
             raise Invalid("Argument zawiera niedozwolone znaki.")
-    return PLACEHOLDER.sub(lambda m: _text(args[m.group(1)]), template)
+    return PLACEHOLDER.sub(lambda m: as_text(args[m.group(1)]), template)
 
 
 def render_path(template: str, args: dict[str, Any]) -> str:
     def value(match: re.Match[str]) -> str:
-        text = _text(args[match.group(1)])
+        text = as_text(args[match.group(1)])
         if text in (".", ".."):
             raise Invalid("Niedozwolona wartość w ścieżce.")
         return quote(text, safe="")
@@ -298,5 +298,5 @@ def render_json(template: Any, args: dict[str, Any]) -> Any:
         whole = PLACEHOLDER.fullmatch(template)
         if whole:
             return args[whole.group(1)]
-        return PLACEHOLDER.sub(lambda m: _text(args[m.group(1)]), template)
+        return PLACEHOLDER.sub(lambda m: as_text(args[m.group(1)]), template)
     return template

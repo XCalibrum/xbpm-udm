@@ -1,12 +1,13 @@
 {
   "id": "udm",
   "name": "UDM",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "api_version": 1,
   "module": "udm_addon",
+  "triggers": { "pl": "Urządzenie", "en": "Device" },
   "description": {
-    "pl": "Universal Device Manager: AI tworzy operacje dla urządzeń podłączonych do serwera XBPM i udostępnia je jako serwery MCP.",
-    "en": "Universal Device Manager: AI creates operations for devices connected to the XBPM server and exposes them as MCP servers."
+    "pl": "Universal Device Manager: AI tworzy operacje dla urządzeń podłączonych do serwera XBPM, udostępnia je jako serwery MCP i uruchamia procesy zdarzeniami z urządzeń.",
+    "en": "Universal Device Manager: AI creates operations for devices connected to the XBPM server, exposes them as MCP servers and starts processes on device events."
   },
   "menu": { "label": "UDM", "after": "/config/mcp", "permission": "server.execute" }
 }
