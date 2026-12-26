@@ -20,7 +20,7 @@ export function Page() {
 
 export function Settings() {
   const t = useTexts();
-  const { Alert, Card, ModelField, Segmented } = ui;
+  const { Alert, ModelField, Segmented } = ui;
   const [value, setValue] = useState(null);
   const [error, setError] = useState(null);
   useEffect(() => {
@@ -33,7 +33,8 @@ export function Settings() {
   // trasy dodatku widzi tylko administrator serwera, inni dostają komunikat o braku uprawnień
   if (!value) return error ? <Alert>{error}</Alert> : null;
   return (
-    <Card title={t("model")}>
+    <div className="space-y-3">
+      <h3 className="text-sm font-semibold">{t("model")}</h3>
       {error && <Alert>{error}</Alert>}
       <p className="text-sm text-muted">{t("model_runtime")}</p>
       <Segmented
@@ -43,6 +44,6 @@ export function Settings() {
         options={[{ value: "system", label: t("model_system") }, ...RUNTIMES.map((r) => ({ value: r, label: hostText(`agent.runtime.${r}`) }))]}
       />
       {value.runtime && <ModelField label={t("model_name")} runtime={value.runtime} value={value.model || null} onChange={(model) => save({ runtime: value.runtime, model: model ?? "" })} />}
-    </Card>
+    </div>
   );
 }
