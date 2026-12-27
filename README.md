@@ -32,6 +32,81 @@ operations.
    the usual XBPM way to give other people access.
 5. Regenerate or delete operations at any time. Before anything disappears you see the affected skills and agents.
 
+## Robot arm and camera
+
+Ready operations for a 4 axis arm (modelled on **ACEBOTT QD022**, checked on the simulator) and for a camera.
+**Generate operations** gives them at once, without AI: review, keep them ticked and save. For other devices AI still
+proposes the operations.
+
+### Right now, without hardware
+
+1. **MCP → UDM → Add arm simulator**.
+2. **Generate operations**, then **Save selected**.
+3. Switch on **Allow writing to the device**.
+4. In **Camera and calibration** click **Calibrate**. For each point: **Move the arm and take a photo**, click the tip of
+   the gripper (the black square), **Next**. Finally **Compute and save**.
+5. Try **Move a block** with for example `{"color": "red", "x": 130, "y": -5}`.
+6. For an agent: add the simulator's MCP server to a skill, with instructions such as: "Use move_object to move blocks.
+   Positions are in mm: x forward from the arm base, y to the left. Check find_objects before picking, stop and report
+   on any error". Then ask the agent to move the red block.
+
+### What to prepare for the real ACEBOTT QD022
+
+- **Nothing to flash.** UDM drives the vendor firmware (APP or Web example) over Wi-Fi.
+- **Powered by 18650 cells** (according to the vendor the 5 V adapter only charges them). Charge them first.
+- **Network.** The board opens its own Wi-Fi `Robot_Arm` (password `12345678`, address `192.168.4.1`). The XBPM server
+  must join it and still have the Internet for the AI model, for example a cable for the Internet and Wi-Fi for the arm.
+  The other way is to change the vendor sketch so the board joins your network (`WiFi.mode(WIFI_STA);
+  WiFi.begin("network", "password");` instead of `WiFi.softAP(...)`) and give UDM its new address.
+- **Camera** about 40 to 50 cm above the table, looking down, not moving, seeing the whole area 7 to 17 cm around the
+  base. A USB camera on the XBPM server or a network (RTSP) one. Needs [ffmpeg](https://ffmpeg.org).
+- **Block**: a light 2 to 3 cm cube in one strong colour (red, green, blue, yellow). A matte light or black table
+  without other things in these colours, even light.
+
+Then: **Add network** with `192.168.4.1` → **Generate operations** → **Save selected** → allow writing → choose the
+camera in **Camera and calibration** → **Calibrate**.
+
+**Be careful the first time.** The vendor firmware snaps the servos to its pose at power on. Before every motion UDM
+ramps smoothly to the last pose it knows (the board does not report its own), so after using the joystick the arm
+returns there first. Keep a hand at the power switch and nothing tall within reach.
+
+### Assumptions to check after assembly
+
+Taken from the vendor examples, editable in **Sizes and heights**:
+
+| What | Assumed | How to check |
+|---|---|---|
+| shoulder axis above the table, upper arm, forearm with gripper | 80, 70, 120 mm | ruler, axis to axis |
+| base servo pointing straight ahead | 98° | after **Home position** the arm faces forward |
+| gripper open and closed | 170° and 100° | closed holds the block without the servo buzzing under strain |
+| block, grasp and travel heights | 25, 15, 80 mm | match your block |
+| shoulder and elbow ranges | 20 to 160° and 10 to 170° | constants in `acebott.py`, if something rubs |
+| mechanics | serial servos, as in the vendor formulas | if heights are clearly off |
+
+Calibration measures positions the way the arm understands them, so small horizontal length errors cancel out. Height
+errors do not.
+
+### XBPM sketch (optional)
+
+For another 4 axis ESP32 arm, or to control it over USB with angle limits and smooth motion inside the board: install the
+**esp32** boards in Arduino IDE, open `firmware/xbpm_arm/xbpm_arm.ino`, fix `config.h` (pins, lengths, ranges), upload.
+In UDM open the serial port and click **Generate operations**: the board answers `id`, so you get the ready set.
+Commands (115200): `id`, `config`, `state`, `move base= shoulder= elbow= [speed=]`, `grip 0..100`, `open`, `close`,
+`home`, `stop`. The sketch replaces the vendor firmware and its default pins and sizes differ from QD022 (servos on
+pins 5, 16, 17, 18 there).
+
+The simulator can also run as a network device: `python python/udm_addon/sim.py --http 8080` (acts as the vendor
+board), `--tcp 4520` (acts as the XBPM sketch), `--serial COM7` (virtual port).
+
+### How it works and what it does not do
+
+- The model never computes pixels or angles: the camera gives millimetres, UDM computes the motion. A target out of reach
+  is refused before the first movement and the gripper travels sideways only at the safe height.
+- Motion needs writing allowed on the arm. **Stop** always works.
+- The arm cannot feel whether it holds the block. **Move a block** checks the result with the camera.
+- **Take a photo** sends the picture to the AI model that asked for it. UDM stores no frames.
+- Pictures reach agents with runtimes that support stdio MCP servers (e.g. Claude CLI).
+
 ## Triggers: start a process from a device
 
 The **Triggers** section of the device page is a read-only list of what can be listened to. **Check for others** asks AI
@@ -91,12 +166,16 @@ devices, printing, and Linux and macOS have not been tried on real hardware. Tri
 a synthetic camera picture, and on Windows the listener attached to a real mouse. Real cameras, readers and serial devices
 have not been tried.
 
+The arm and camera were tested only on the simulator (including one that speaks the ACEBOTT board's HTTP protocol,
+written from the vendor code) and on synthetic pictures. The XBPM sketch compiles for ESP32 but was never uploaded. No
+real arm or camera has been tried.
+
 ## Development
 
 ```
 npm install
 npm run pack                 # web/index.js and dist/xbpm-udm.zip
-python -m pytest tests/test_operations.py tests/test_triggers.py
+python -m pytest tests/test_operations.py tests/test_triggers.py tests/test_arm.py
 ```
 
 `tests/test_in_xbpm.py` runs the whole flow inside XBPM (see the file header).

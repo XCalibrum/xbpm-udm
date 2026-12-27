@@ -31,6 +31,82 @@ generuje operacje.
    osoby dostają dostęp, gdy udostępnisz im skill w zwykły sposób.
 5. Operacje możesz przegenerować albo usunąć. Zanim coś zniknie, zobaczysz skille i agentów, których to dotyczy.
 
+## Ramię robota i kamera
+
+Gotowe operacje dla ramienia 4 osiowego (sprawdzone na symulatorze, ze wzorem **ACEBOTT QD022**) i dla kamery.
+**Generuj operacje** daje je od razu, bez AI: wystarczy przejrzeć, zostawić zaznaczone i zapisać. Dla innych urządzeń
+operacje nadal proponuje AI.
+
+### Od razu, bez sprzętu
+
+1. **MCP → UDM → Dodaj symulator ramienia**.
+2. **Generuj operacje**, potem **Zapisz wybrane**.
+3. Włącz **Zezwól na zapis do urządzenia**.
+4. W sekcji **Kamera i kalibracja** kliknij **Kalibruj**. Dla każdego punktu: **Ustaw ramię i zrób zdjęcie**, klik na
+   końcu chwytaka (czarny kwadrat), **Następny**. Na koniec **Oblicz i zapisz**.
+5. Przy operacji **Przenieś klocek** kliknij trójkąt i uruchom na przykład `{"color": "red", "x": 130, "y": -5}`.
+6. Dla agenta: w skillu dodaj serwer MCP symulatora i wpisz instrukcję, na przykład: „Do przenoszenia klocków używaj
+   move_object. Położenie podawaj w mm: x do przodu od podstawy ramienia, y w lewo. Przed chwytaniem sprawdź
+   find_objects, przy błędzie przerwij i zgłoś go”. Potem poproś agenta o przeniesienie czerwonego klocka.
+
+### Co przygotować do prawdziwego ramienia ACEBOTT QD022
+
+- **Nic nie trzeba wgrywać.** UDM steruje firmware producenta (przykład APP albo Web) przez Wi-Fi.
+- **Zasilanie z ogniw 18650** (według producenta zasilacz 5 V tylko je ładuje). Ogniwa naładuj wcześniej.
+- **Sieć.** Płytka tworzy własne Wi-Fi `Robot_Arm` (hasło `12345678`, adres `192.168.4.1`). Serwer XBPM musi być w tej
+  sieci i nadal mieć Internet dla modelu AI, więc na przykład kabel do Internetu i Wi-Fi do ramienia. Druga droga to
+  zmiana w szkicu producenta, żeby płytka łączyła się z domowym Wi-Fi (`WiFi.mode(WIFI_STA); WiFi.begin("sieć",
+  "hasło");` zamiast `WiFi.softAP(...)`), a w UDM podajesz wtedy jej nowy adres.
+- **Kamera** około 40 do 50 cm nad blatem, patrząca w dół, nieruchoma. W kadrze ma być cały obszar od 7 do 17 cm
+  wokół podstawy. Może to być kamera USB w serwerze XBPM albo sieciowa (RTSP). Potrzebny jest
+  [ffmpeg](https://ffmpeg.org).
+- **Klocek**: kostka 2 do 3 cm w jednym mocnym kolorze (czerwony, zielony, niebieski, żółty), lekka. Blat matowy,
+  jasny albo czarny, bez rzeczy w tych kolorach, światło równe.
+
+Potem: **Dodaj sieciowe** z adresem `192.168.4.1` → **Generuj operacje** → **Zapisz wybrane** → zezwolenie na zapis →
+w sekcji **Kamera i kalibracja** wybierz kamerę → **Kalibruj**.
+
+**Ostrożnie przy pierwszym uruchomieniu.** Firmware producenta po włączeniu ustawia serwa skokowo. UDM przed każdym
+ruchem dojeżdża płynnie do ostatniej znanej pozycji (płytka nie podaje swojej), więc po użyciu joysticka ramię
+najpierw tam wróci. Trzymaj rękę przy wyłączniku i nie zostawiaj nic wysokiego w zasięgu.
+
+### Założenia do sprawdzenia po złożeniu
+
+Wzięte z przykładów producenta, do poprawienia w sekcji **Wymiary i wysokości**:
+
+| Co | Przyjęte | Jak sprawdzić |
+|---|---|---|
+| oś barku nad blatem, ramię, przedramię z chwytakiem | 80, 70, 120 mm | linijką od osi do osi |
+| serwo podstawy patrzące na wprost | 98° | ramię po **Pozycji spoczynkowej** ma patrzeć prosto |
+| chwytak otwarty i zamknięty | 170° i 100° | zamknięty ma trzymać klocek, a serwo nie może buczeć z wysiłku |
+| wysokość klocka, chwytania, przejazdu | 25, 15, 80 mm | dopasuj do klocka |
+| zakres barku i łokcia | 20 do 160° i 10 do 170° | stałe w `acebott.py`, jeśli coś o coś ociera |
+| budowa ramienia | serwa szeregowo, jak we wzorach producenta | gdy wysokość wyraźnie się nie zgadza |
+
+Kalibracja kamery mierzy położenia tak, jak rozumie je ramię, więc niewielkie błędy długości w poziomie się w niej
+znoszą. Błąd wysokości się nie znosi.
+
+### Szkic XBPM (opcjonalnie)
+
+Dla innego ramienia 4 osiowego na ESP32 albo gdy chcesz sterować po USB, z limitami kątów i płynnym ruchem w samej
+płytce: w Arduino IDE zainstaluj płytki **esp32**, otwórz `firmware/xbpm_arm/xbpm_arm.ino`, popraw `config.h` (piny,
+długości, zakresy), wybierz płytkę i port, wgraj. W UDM otwórz port szeregowy i kliknij **Generuj operacje**: płytka
+odpowiada na `id`, więc dostaniesz gotowy zestaw. Komendy (115200): `id`, `config`, `state`,
+`move base= shoulder= elbow= [speed=]`, `grip 0..100`, `open`, `close`, `home`, `stop`. Uwaga: szkic zastępuje
+firmware producenta, a jego domyślne piny i wymiary są inne niż w QD022 (tam serwa na pinach 5, 16, 17, 18).
+
+Symulator można też uruchomić osobno jak urządzenie w sieci: `python python/udm_addon/sim.py --http 8080` (udaje
+płytkę producenta), `--tcp 4520` (udaje szkic XBPM), `--serial COM7` (port wirtualny).
+
+### Jak działa i czego nie robi
+
+- Model nie liczy pikseli ani kątów: kamera daje milimetry, ruch liczy UDM. Cel poza zasięgiem jest odrzucany przed
+  pierwszym ruchem, a poziomo chwytak jedzie tylko na bezpiecznej wysokości.
+- Ruch wymaga zezwolenia na zapis do ramienia. **Zatrzymaj** działa zawsze.
+- Ramię nie czuje, czy trzyma klocek. **Przenieś klocek** sprawdza wynik kamerą.
+- **Zdjęcie blatu** wysyła obraz do modelu AI, który o nie poprosił. UDM klatek nie zapisuje.
+- Zdjęcie dla agenta działa z wykonawcami, którzy obsługują serwery MCP przez stdio (np. Claude CLI).
+
 ## Wyzwalacze: proces uruchamiany przez urządzenie
 
 Na stronie urządzenia sekcja **Wyzwalacze** pokazuje, na co można nasłuchiwać (tylko do odczytu). **Sprawdź, czy są inne**
@@ -89,5 +165,9 @@ Sprawdzone testami automatycznymi, na udawanych urządzeniach sieciowych i na pr
 (stan i kolejka). Urządzeń szeregowych, drukowania oraz Linuksa i macOS nie próbowano na sprzęcie.
 Wyzwalacze sprawdzono na udawanym urządzeniu TCP i syntetycznym obrazie kamery, a w Windows nasłuch podłączono do
 prawdziwej myszy. Prawdziwych kamer, czytników i urządzeń szeregowych nie próbowano.
+
+Ramię i kamerę sprawdzono tylko na symulatorze (także udającym protokół płytki ACEBOTT po HTTP, napisanym na
+podstawie kodu producenta) i na sztucznym obrazie. Szkic XBPM kompiluje się dla ESP32, ale nie był wgrywany. Prawdziwego
+ramienia i kamery nie próbowano.
 
 Licencja: [Apache 2.0](LICENSE).

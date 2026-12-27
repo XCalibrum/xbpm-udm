@@ -11,6 +11,8 @@ import re
 from typing import Any
 from urllib.parse import quote
 
+from udm_addon import profiles
+
 PERMISSIONS = ("read", "control", "critical")
 PARAM_TYPES = ("string", "integer", "number", "boolean")
 NAME = re.compile(r"^[a-z][a-z0-9_]{1,48}$")
@@ -164,6 +166,20 @@ def validate(raw: Any, device_kind: str) -> dict[str, Any]:
     if not NAME.match(name):
         raise Invalid("Nazwa: małe litery, cyfry i _ (od 2 znaków).")
     kind = str(raw.get("type", ""))
+    if kind in profiles.TYPES:
+        # gotowe operacje: parametry i poziom daje kod, z wpisu bierzemy tylko nazwę i opis
+        if kind not in profiles.allowed_for(device_kind):
+            raise Invalid(f"Typ „{kind}” nie działa dla tego urządzenia.")
+        permission, fixed = profiles.TYPES[kind]
+        return {
+            "name": name,
+            "title": str(raw.get("title") or name)[:120],
+            "description": str(raw.get("description", ""))[:600],
+            "permission": permission,
+            "type": kind,
+            "params": [dict(p) for p in fixed],
+            "config": {},
+        }
     if kind not in types_for(device_kind):
         raise Invalid(f"Typ „{kind}” nie działa dla tego urządzenia.")
     params = [_param(p) for p in raw.get("params") or []][:12]

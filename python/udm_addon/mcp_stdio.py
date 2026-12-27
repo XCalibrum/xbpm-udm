@@ -46,10 +46,14 @@ def call(device: dict[str, Any], name: str, arguments: Any) -> dict[str, Any]:
         if op is None:
             raise operations.Invalid(f"Nieznane narzędzie: {name}.")
         value = executors.run(device, op, arguments or {})
+        picture = value.pop("_image", None) if isinstance(value, dict) else None
         text, failed = json.dumps(value, ensure_ascii=False, default=str), False
     except (operations.Invalid, executors.DeviceError, ImportError, ValueError) as exc:
-        text, failed = str(exc), True
-    return {"content": [{"type": "text", "text": text}], "isError": failed}
+        picture, text, failed = None, str(exc), True
+    content: list[dict[str, Any]] = [{"type": "text", "text": text}]
+    if picture:
+        content.append({"type": "image", "mimeType": picture[0], "data": picture[1]})
+    return {"content": content, "isError": failed}
 
 
 def handle(spec: Path, message: Any) -> dict[str, Any] | None:
@@ -69,6 +73,7 @@ def handle(spec: Path, message: Any) -> dict[str, Any] | None:
     elif method in ("tools/list", "tools/call"):
         try:
             device = json.loads(spec.read_text(encoding="utf-8"))
+            device["_dir"] = str(spec.parent)
         except (OSError, ValueError):
             reply["error"] = {"code": -32603, "message": "Urządzenie usunięto z UDM."}
             return reply

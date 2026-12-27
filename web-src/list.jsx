@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { api, humanMessage, ui } from "@xbpm/sdk";
-import { Cable, Mouse, Network, Plus, Printer, Radar, RefreshCw, Usb } from "lucide-react";
+import { api, humanMessage, ui, useLocale } from "@xbpm/sdk";
+import { Bot, Cable, Mouse, Network, Plus, Printer, Radar, RefreshCw, Usb } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTexts } from "./texts";
 
-export const ICONS = { serial: Cable, usb: Usb, printer: Printer, network: Network, input: Mouse };
+export const ICONS = { serial: Cable, usb: Usb, printer: Printer, network: Network, input: Mouse, sim: Bot };
 
 export function Status({ online }) {
   const t = useTexts();
@@ -73,6 +73,8 @@ export function ScanPage() {
 export function DeviceList() {
   const t = useTexts();
   const found = useLocation().state?.found;
+  const navigate = useNavigate();
+  const locale = useLocale();
   const { Alert, Button, LinkButton, Page, ProgressIndicator, Tile, TileGrid, TileIcon } = ui;
   const [items, setItems] = useState(null);
   const [error, setError] = useState(null);
@@ -110,6 +112,15 @@ export function DeviceList() {
       title="UDM"
       actions={
         <div className="flex flex-wrap gap-2">
+          {items && !items.some((d) => d.kind === "sim" && d.saved) && (
+            <Button onClick={() => void run(async () => {
+              const device = await api("/x/udm/simulator", { method: "POST", body: { lang: locale } });
+              navigate(`${HOME}/${device.id}`);
+            })}>
+              <Bot size={14} aria-hidden />
+              {t("add_simulator")}
+            </Button>
+          )}
           <LinkButton to={`${HOME}/new/scan`}>
             <Radar size={14} aria-hidden />
             {t("scan")}

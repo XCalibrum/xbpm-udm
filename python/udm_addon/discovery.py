@@ -27,6 +27,7 @@ NETWORK_PORTS = {
     631: "ipp",
     1883: "mqtt",
     4408: "klipper-web",
+    4520: "xbpm-arm",
     5000: "octoprint",
     7125: "moonraker",
     8080: "http-alt",

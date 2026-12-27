@@ -16,19 +16,24 @@ from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from typing import Any
 from urllib.parse import urlencode
 
-from udm_addon import discovery, operations
+from udm_addon import discovery, operations, profiles
+from udm_addon.arm import DeviceError
 
 MAX_REPLY = 60_000
 BUSY_PORT = "Port może być zajęty przez inny program albo przez nasłuch wyzwalacza."
 
 
-class DeviceError(RuntimeError):
-    pass
-
-
 def run(device: dict[str, Any], op: dict[str, Any], args: Any) -> Any:
     """Wykonuje operację. Zapis do urządzenia wymaga włączonej zgody na urządzeniu."""
     clean = operations.check_args(op, args)
+    if op["type"] in profiles.TYPES:
+        # ramię i kamera: zgodę na ruch sprawdza robot.py, na urządzeniu, które się rusza
+        from udm_addon import robot
+
+        try:
+            return robot.execute(device, op, clean)
+        except OSError as exc:
+            raise DeviceError(f"Urządzenie nie odpowiada: {exc}. {BUSY_PORT}") from exc
     if op["permission"] != "read" and not device.get("allow_writes"):
         raise DeviceError(
             "Operacja zmienia stan urządzenia, a zapis jest wyłączony. "

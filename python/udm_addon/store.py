@@ -49,22 +49,29 @@ class Store:
             devices = self.devices()
             devices[device["id"]] = device
             write_json(self._devices, devices)
+        if device.get("arm") is not None or device.get("arm_id"):
+            self.write_spec(device)  # sąsiednie urządzenie czyta kalibrację i zgody z opisu
 
     def delete(self, ident: str) -> None:
         with self._lock:
             devices = self.devices()
             devices.pop(ident, None)
             write_json(self._devices, devices)
-        self.spec_path(ident).unlink(missing_ok=True)
+        for path in (self.root / "specs").glob(f"{ident}.*"):
+            path.unlink(missing_ok=True)
 
     def spec_path(self, ident: str) -> Path:
         return self.root / "specs" / f"{ident}.json"
 
     def write_spec(self, device: dict[str, Any]) -> Path:
         path = self.spec_path(device["id"])
-        fields = ("id", "name", "kind", "address", "info", "allow_writes", "operations")
+        fields = ("id", "name", "kind", "address", "info", "allow_writes", "operations", "arm", "arm_id")
         write_json(path, {f: device.get(f) for f in fields})
         return path
+
+    def runtime(self, device: dict[str, Any]) -> dict[str, Any]:
+        """Urządzenie do wykonania operacji w procesie XBPM: z katalogiem opisów sąsiadów."""
+        return {**device, "_dir": str(self.root / "specs")}
 
     def settings(self) -> dict[str, str]:
         return {"runtime": "", "model": "", **read_json(self._settings, {})}

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { api, humanMessage, t as hostText, ui } from "@xbpm/sdk";
+import { api, humanMessage, t as hostText, ui, useLocale } from "@xbpm/sdk";
 import { Play, Sparkles, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { ArmSection } from "./arm";
 import { EventsCard } from "./events";
 import { Advice, Problem } from "./help";
 import { Status } from "./list";
@@ -36,7 +37,8 @@ export function TryPage() {
   const { deviceId, opName } = useParams();
   const { Alert, Button, Card, Page, ProgressIndicator, TextArea } = ui;
   const [device, setDevice] = useState(null);
-  const [args, setArgs] = useState("{}");
+  const [args, setArgs] = useState(null);
+  const [picture, setPicture] = useState(null);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -51,19 +53,24 @@ export function TryPage() {
         {error ? <Alert>{error}</Alert> : device ? <Alert>{t("no_operations")}</Alert> : <ProgressIndicator active />}
       </Page>
     );
+  const example = JSON.stringify(Object.fromEntries(op.params.filter((p) => p.required).map((p) => [p.name, p.enum ? p.enum[0] : p.type === "string" ? "" : p.name === "x" ? 120 : p.name === "y" ? 30 : p.name === "z" ? 60 : (p.minimum ?? 0)])));
+  const text = args ?? example;
   const run = async () => {
     setError(null);
     setResult(null);
+    setPicture(null);
     let parsed;
     try {
-      parsed = JSON.parse(args || "{}");
+      parsed = JSON.parse(text || "{}");
     } catch {
       return setError(t("bad_json"));
     }
     setBusy(true);
     try {
       const reply = await api(`/x/udm/devices/${deviceId}/operations/${op.name}/run`, { method: "POST", body: { arguments: parsed } });
-      setResult(JSON.stringify(reply.result, null, 2));
+      const { _image, ...rest } = reply.result ?? {};
+      if (_image) setPicture(`data:${_image[0]};base64,${_image[1]}`);
+      setResult(JSON.stringify(_image ? rest : reply.result, null, 2));
     } catch (e) {
       setError(humanMessage(e));
     } finally {
@@ -85,11 +92,12 @@ export function TryPage() {
         {op.params.length > 0 && (
           <>
             <p className="text-xs text-muted">{op.params.map((p) => `${p.name}: ${p.type}`).join(", ")}</p>
-            <TextArea mono rows={4} label={t("arguments")} value={args} onChange={setArgs} />
+            <TextArea mono rows={4} label={t("arguments")} value={text} onChange={setArgs} />
           </>
         )}
         <Problem deviceId={deviceId} error={error} context={`${t("try")}: ${op.title} (${op.type})`} />
         <ProgressIndicator active={busy} />
+        {picture && <img src={picture} alt={t("arm.photo_alt")} className="w-full max-w-2xl rounded-md border border-border" />}
         {result !== null && <pre className="whitespace-pre-wrap break-all font-mono text-xs">{result}</pre>}
       </Card>
     </Page>
@@ -152,6 +160,9 @@ export function DevicePage() {
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState("");
   const [hint, setHint] = useState("");
+  const locale = useLocale();
+  /** rośnie po zmianach, które mogą zmienić stan ramienia */
+  const [version, setVersion] = useState(0);
   const [proposal, setProposal] = useState(null);
   /** usunięcie czekające na potwierdzenie: co zniknie, skąd i czym to zrobić */
   const [pending, setPending] = useState(null);
@@ -178,11 +189,16 @@ export function DevicePage() {
 
   if (!device) return <Page title="UDM" crumbs={[{ label: "UDM", to: "/addons/udm" }]}>{error ? <Alert>{error}</Alert> : <ProgressIndicator active step={t("loading_device")} />}</Page>;
 
-  const change = (body) => run("change", async () => setDevice(await api(base, { method: "PATCH", body })));
+  const change = (body) =>
+    run("change", async () => {
+      setDevice(await api(base, { method: "PATCH", body }));
+      setVersion((v) => v + 1);
+    });
   const save = (operations) =>
     run("save", async () => {
       setDevice(await api(`${base}/operations`, { method: "PUT", body: { operations } }));
       setProposal(null);
+      setVersion((v) => v + 1);
     });
 
   /** Przed każdą zmianą, która coś usuwa, pokazujemy, z których skilli zniknie. */
@@ -196,13 +212,15 @@ export function DevicePage() {
 
   const generate = () =>
     run("generate", async () => {
-      const reply = await api(`${base}/generate`, { method: "POST", body: { hint } });
+      const reply = await api(`${base}/generate`, { method: "POST", body: { hint, lang: locale } });
       const proposed = new Set(reply.operations.map((o) => o.name));
       const rows = [
-        ...reply.operations.map((op) => ({ op, picked: op.permission === "read" })),
+        // gotowy zestaw (ramię, kamera) jest zaznaczony w całości, propozycje AI tylko odczyty
+        ...reply.operations.map((op) => ({ op, picked: Boolean(reply.builtin) || op.permission === "read" })),
         ...device.operations.filter((o) => !proposed.has(o.name)).map((op) => ({ op, picked: false, gone: true })),
       ];
-      setProposal({ rows, rejected: reply.rejected, advice: reply.advice });
+      setProposal({ rows, rejected: reply.rejected, advice: reply.advice, builtin: reply.builtin });
+      if (reply.builtin) setVersion((v) => v + 1);
     });
 
   const apply = () => {
@@ -258,8 +276,8 @@ export function DevicePage() {
         <ProgressIndicator active={busy === "generate"} step={t("generating")} />
         {proposal && (
           <section aria-label={t("proposal")} className="space-y-3 rounded-md border border-border p-3">
-            <p className="text-sm font-medium">{t("proposal")}</p>
-          <Advice text={proposal.advice} />
+            <p className="text-sm font-medium">{proposal.builtin ? t("arm.ready_ops") : t("proposal")}</p>
+          {proposal.builtin ? <p role="status" className="text-sm">{proposal.advice}</p> : <Advice text={proposal.advice} />}
           {proposal.rejected.length > 0 && <p className="text-xs text-warning">{t("rejected", { list: proposal.rejected.join("; ") })}</p>}
           {proposal.rows.map((row, index) => (
             <label key={row.op.name} className="flex items-start gap-2">
@@ -282,6 +300,8 @@ export function DevicePage() {
           </section>
         )}
       </Card>
+
+      <ArmSection deviceId={device.id} version={version} />
 
       <Card title={t("operations")} collapseKey="udm.operations">
         {!device.operations.length && <p className="text-sm text-muted">{t("no_operations")}</p>}
@@ -310,7 +330,7 @@ export function DevicePage() {
       {device.mcp_server_id && <UsedBy key={device.mcp_server_id} serverId={device.mcp_server_id} />}
 
       {/* klucz z operacjami: nowy odczyt od razu jest na liście */}
-      <EventsCard key={`${device.id}:${device.operations.map((o) => o.name).join()}`} deviceId={device.id} />
+      {device.kind !== "sim" && <EventsCard key={`${device.id}:${device.operations.map((o) => o.name).join()}`} deviceId={device.id} />}
 
       {pending && (
         <Modal

@@ -193,3 +193,110 @@ async def test_device_message_becomes_an_event(client, container, monkeypatch):
     server.close()
     for conn in connections:
         conn.close()
+
+
+async def test_arm_simulator_without_ai(client, container, monkeypatch):
+    """Droga właściciela: symulator, Generuj operacje (bez AI), zapis, kalibracja i przeniesienie klocka przez MCP."""
+
+    async def no_ai(*args, **kwargs):
+        raise AssertionError("gotowe operacje nie pytają AI")
+
+    monkeypatch.setattr(container.runs, "complete", no_ai)
+    assert (await client.post("/api/addons/upload", content=PACKAGE.read_bytes())).status_code == 200
+    added = await client.post("/api/x/udm/simulator", json={"lang": "pl"})
+    assert added.status_code == 200, added.text
+    ident = added.json()["id"]
+    base = f"/api/x/udm/devices/{ident}"
+    proposal = (await client.post(f"{base}/generate", json={"hint": "", "lang": "pl"})).json()
+    assert proposal["builtin"] == "arm" and not proposal["rejected"], proposal
+    names = {o["name"] for o in proposal["operations"]}
+    assert {"take_photo", "find_objects", "move_object", "pick_at", "place_at", "stop"} <= names
+
+    saved = await client.put(f"{base}/operations", json={"operations": proposal["operations"]})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["server"]["error"] is None
+    servers = (await client.get("/api/mcp/servers")).json()["items"]
+    mine = next(s for s in servers if s["id"] == saved.json()["mcp_server_id"])
+    assert {t["name"] for t in mine["tools"]} == names
+
+    status = (await client.get(f"{base}/arm")).json()
+    assert status["role"] == "arm" and status["camera"]["id"] == "sim" and status["calibration"] is None
+    refused = await client.post(f"{base}/operations/home/run", json={})
+    assert refused.status_code == 422 and "zapis" in refused.text
+    assert (await client.patch(base, json={"allow_writes": True})).status_code == 200
+
+    from udm_addon import sim  # dodatek jest już załadowany z paczki
+
+    plan = (await client.get(f"{base}/calibration")).json()["points"]
+    clicked = []
+    for point in plan:
+        moved = await client.post(f"{base}/calibration/move", json=point)
+        assert moved.status_code == 204, moved.text
+        assert (await client.post(f"{base}/photo")).json()["image"].startswith("data:image/png;base64,")
+        u, v = sim.project((point["x"], point["y"], 25.0))
+        clicked.append({**point, "u": u / sim.WIDTH, "v": v / sim.HEIGHT})
+    done = await client.put(f"{base}/calibration", json={"points": clicked})
+    assert done.status_code == 200 and done.json()["calibration"]["max_error"] < 2, done.text
+
+    moved = await client.post(f"{base}/operations/move_object/run", json={"arguments": {"color": "red", "x": 130, "y": -5}})
+    assert moved.status_code == 200 and moved.json()["result"]["verified"], moved.text
+    assert (await client.delete("/api/addons/udm")).status_code == 204
+
+
+async def test_network_arm_and_usb_camera(client, container, monkeypatch):
+    """Płytka po HTTP (udawana na porcie 8080) i kamera USB (udawana): oba zestawy bez AI i przypięcie kamery."""
+
+    async def no_ai(*args, **kwargs):
+        raise AssertionError("gotowe operacje nie pytają AI")
+
+    monkeypatch.setattr(container.runs, "complete", no_ai)
+    assert (await client.post("/api/addons/upload", content=PACKAGE.read_bytes())).status_code == 200
+    await client.get("/api/x/udm/devices")  # ładuje moduły dodatku
+
+    from udm_addon import discovery, sim
+
+    camera = {"key": "usb:kamera", "kind": "usb", "name": "Kamera testowa", "address": "USB\\KAMERA",
+              "info": {"device_class": "Camera"}, "online": True}
+    monkeypatch.setattr(discovery, "local_devices", lambda refresh=False: [camera])
+    try:
+        server = sim.http_server(sim.Board(sim.Sim(instant=True)), 8080)
+    except OSError:
+        pytest.skip("port 8080 jest zajęty")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        added = await client.post("/api/x/udm/devices", json={"host": "127.0.0.1", "name": "Ramię"})
+        arm_id = added.json()["id"]
+        arm_base = f"/api/x/udm/devices/{arm_id}"
+        proposal = (await client.post(f"{arm_base}/generate", json={})).json()
+        assert proposal["builtin"] == "arm", proposal
+        assert (await client.put(f"{arm_base}/operations", json={"operations": proposal["operations"]})).status_code == 200
+        assert (await client.get(f"{arm_base}/arm")).json()["driver"] == "acebott"
+
+        items = (await client.get("/api/x/udm/devices")).json()["items"]
+        cam_id = next(d["id"] for d in items if d["name"] == "Kamera testowa")
+        cam_base = f"/api/x/udm/devices/{cam_id}"
+        offered = (await client.post(f"{cam_base}/generate", json={})).json()
+        names = {o["name"] for o in offered["operations"]}
+        assert offered["builtin"] == "camera" and {"take_photo", "find_objects", "move_object"} <= names, offered
+        saved = await client.put(f"{cam_base}/operations", json={"operations": offered["operations"]})
+        assert saved.status_code == 200 and saved.json()["server"]["error"] is None, saved.text
+
+        status = (await client.get(f"{cam_base}/arm")).json()
+        assert status["arm"]["id"] == arm_id and status["arm"]["calibrated"] is False, status
+        assert (await client.get(f"{arm_base}/arm")).json()["camera"]["id"] == cam_id
+        found = await client.get(f"/api/x/udm/cameras?arm_id={arm_id}")
+        assert [d["id"] for d in found.json()["items"]] == ["sim", cam_id]
+
+        refused = await client.post(f"{cam_base}/operations/home/run", json={})
+        assert refused.status_code == 422 and "zapis" in refused.text
+        await client.patch(arm_base, json={"allow_writes": True})
+        assert (await client.post(f"{cam_base}/operations/home/run", json={})).status_code == 200
+        chosen = await client.put(f"{arm_base}/camera", json={"camera_id": None})
+        assert chosen.json()["camera"] is None
+        assert (await client.get(f"{cam_base}/arm")).json()["arm"]["id"] == arm_id  # nadal wolne ramię
+        changed = await client.put(f"{arm_base}/arm-settings", json={"settings": {"fore": 500}})
+        assert changed.status_code == 422
+        assert (await client.delete("/api/addons/udm")).status_code == 204
+    finally:
+        server.shutdown()
+        server.server_close()

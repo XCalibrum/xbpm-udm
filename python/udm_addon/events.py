@@ -79,6 +79,8 @@ _NETWORK_CAMERA = [
 def sources_for(device: dict[str, Any]) -> list[str]:
     info = device.get("info") or {}
     kind = device["kind"]
+    if kind == "sim":
+        return []
     if kind == "serial":
         own = ["serial.lines", "poll.change"]
     elif kind == "network":

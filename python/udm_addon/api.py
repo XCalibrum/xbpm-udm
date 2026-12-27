@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from app.core.errors import DomainError, NotFound
-from udm_addon import discovery, events, executors, generator, helpers, operations
+from udm_addon import arm, discovery, events, executors, generator, helpers, operations, profiles, robot, vision
 from udm_addon.hub import Hub, Previews
 from udm_addon.store import Store, device_id
 
@@ -40,6 +40,39 @@ class Scan(BaseModel):
 
 class Generate(BaseModel):
     hint: str = Field(default="", max_length=4000)
+    lang: str = Field(default="pl", max_length=5)
+
+
+class Simulator(BaseModel):
+    lang: str = Field(default="pl", max_length=5)
+
+
+class CameraChoice(BaseModel):
+    #: identyfikator kamery, ``sim`` = kamera symulatora, ``None`` = bez kamery
+    camera_id: str | None = Field(default=None, max_length=64)
+    scheme: str = Field(default="rtsp", pattern="^(rtsp|http)$")
+    port: int = Field(default=554, ge=1, le=65535)
+    path: str = Field(default="/", max_length=500)
+
+
+class ArmSettings(BaseModel):
+    settings: dict[str, float]
+    port: int | None = Field(default=None, ge=1, le=65535)
+
+
+class Point(BaseModel):
+    x: float = Field(ge=-300, le=300)
+    y: float = Field(ge=-300, le=300)
+
+
+class Clicked(Point):
+    #: miejsce końcówki chwytaka na zdjęciu, w ułamkach szerokości i wysokości
+    u: float = Field(ge=0, le=1)
+    v: float = Field(ge=0, le=1)
+
+
+class Calibration(BaseModel):
+    points: list[Clicked] = Field(min_length=4, max_length=20)
 
 
 class Operations(BaseModel):
@@ -93,6 +126,43 @@ def server_name(device: dict[str, Any]) -> str:
     return f"UDM {device['name']} [{device['id'][:4]}]"
 
 
+def is_camera(device: dict[str, Any]) -> bool:
+    info = device.get("info") or {}
+    if device["kind"] == "usb":
+        return info.get("device_class") in events.CAMERA_CLASSES
+    return device["kind"] == "network" and 554 in (info.get("ports") or [])
+
+
+def is_arm(device: dict[str, Any]) -> bool:
+    return device["kind"] == "sim" or device.get("arm") is not None
+
+
+ADVICE = {
+    "arm": {
+        "pl": "Rozpoznano ramię, operacje są gotowe bez udziału AI. Potem włącz zezwolenie na zapis, a w sekcji "
+        "Kamera i kalibracja wybierz kamerę i kliknij Kalibruj.",
+        "en": "The arm was recognised, the operations are ready without AI. Then enable writing and, in Camera and "
+        "calibration, choose the camera and click Calibrate.",
+    },
+    "camera": {
+        "pl": "Kamera: operacje są gotowe bez udziału AI.",
+        "en": "Camera: the operations are ready without AI.",
+    },
+    "camera_alone": {
+        "pl": "Kamera: zdjęcie i szukanie obiektów są gotowe. Podnoszenie i przenoszenie pojawi się, gdy dodasz "
+        "ramię (albo symulator) i przegenerujesz.",
+        "en": "Camera: photo and object search are ready. Picking and moving appear once you add an arm (or the "
+        "simulator) and generate again.",
+    },
+    "ch340": {
+        "pl": "Ta płytka (CH340) nie odpowiada po USB. Ramię ACEBOTT z firmware producenta przyjmuje komendy tylko "
+        "przez Wi-Fi: dodaj urządzenie sieciowe o adresie 192.168.4.1 i tam wygeneruj operacje.",
+        "en": "This board (CH340) does not answer over USB. The ACEBOTT arm with the vendor firmware takes commands "
+        "over Wi-Fi only: add a network device at 192.168.4.1 and generate operations there.",
+    },
+}
+
+
 def create_router(host: Any) -> APIRouter:
     router = APIRouter(tags=["udm"])
     store = Store(host.data_dir)
@@ -127,7 +197,9 @@ def create_router(host: Any) -> APIRouter:
             out[ident] = {**known(f), "online": f.get("online", True), "saved": False}
         for ident, device in saved.items():
             current = live.get(ident)
-            if device["kind"] == "network":
+            if device["kind"] == "sim":
+                online = True
+            elif device["kind"] == "network":
                 ports = await asyncio.to_thread(_reachable, device)
                 online = bool(ports)
             else:
@@ -268,10 +340,13 @@ def create_router(host: Any) -> APIRouter:
     async def generate(ident: str, body: Generate, p: Any = admin) -> dict[str, Any]:
         """Propozycja od AI. Nic nie zapisuje: administrator wybiera, co udostępnić."""
         device = await find(ident)
+        ready = await builtin(device, "en" if body.lang == "en" else "pl")
+        if ready is not None and ready["operations"]:
+            return ready
         prompt = generator.build_prompt(device, body.hint)
         proposed, advice = await propose_with(p, prompt, generator.SYSTEM, "operations")
         good, problems = operations.validate_all(proposed, device["kind"])
-        return {"operations": good, "rejected": problems, "advice": advice}
+        return {"operations": good, "rejected": problems, "advice": ready["advice"] if ready else advice}
 
     @router.put("/devices/{ident}/operations")
     async def save(ident: str, body: Operations, p: Any = admin, s: Any = session) -> dict[str, Any]:
@@ -280,6 +355,8 @@ def create_router(host: Any) -> APIRouter:
         if problems:
             raise _bad("; ".join(problems[:5]))
         device["operations"] = good
+        if is_camera(device) and not is_arm(device) and any(o["type"] in profiles.TYPES for o in good):
+            link_camera(device)
         await publish(s, p, device)
         return await one(s, ident)
 
@@ -290,7 +367,7 @@ def create_router(host: Any) -> APIRouter:
         if op is None:
             raise NotFound("operacja", name)
         try:
-            result = await asyncio.to_thread(executors.run, device, op, body.arguments)
+            result = await asyncio.to_thread(executors.run, store.runtime(device), op, body.arguments)
         except (operations.Invalid, executors.DeviceError, ImportError, ValueError) as exc:
             raise _bad(str(exc)) from None
         return {"result": result}
@@ -490,6 +567,236 @@ def create_router(host: Any) -> APIRouter:
         device["presets"] = [t for t in device.get("presets") or [] if events.preset_id(t) != preset]
         store.put(device)
         return {"presets": events.presets(device)}
+
+    # ---------------------------------------------------------------- ramię i kamera
+
+    def saved_arms() -> list[dict[str, Any]]:
+        return [d for d in store.devices().values() if is_arm(d)]
+
+    def arm_for(camera: dict[str, Any]) -> dict[str, Any] | None:
+        """Ramię tej kamery, a gdy żadne jej nie ma: ramię bez kamery albo symulator."""
+        arms = saved_arms()
+        chosen = [a for a in arms if ((a.get("arm") or {}).get("camera") or {}).get("id") == camera["id"]]
+        free = [a for a in arms if a["kind"] != "sim" and not (a.get("arm") or {}).get("camera")]
+        return next(iter([*chosen, *free]), None)
+
+    def camera_record(camera: dict[str, Any], config: dict[str, Any] | None = None) -> dict[str, Any]:
+        record = {k: camera.get(k) for k in ("id", "key", "kind", "name", "address", "info")}
+        default = {"scheme": "rtsp", "port": 554, "path": "/"} if camera["kind"] == "network" else {}
+        return {**record, "config": default if config is None else config}
+
+    def assign(device: dict[str, Any], camera: dict[str, Any] | None) -> None:
+        """Przypina kamerę do ramienia. Inna kamera unieważnia kalibrację."""
+        data = device.setdefault("arm", {}) if device.get("arm") is None else device["arm"]
+        before = (data.get("camera") or {}).get("id") or ("sim" if robot.sim_camera(device) else None)
+        data["camera"] = camera
+        after = (camera or {}).get("id") or ("sim" if device["kind"] == "sim" else None)
+        if before != after:
+            data.pop("calibration", None)
+        for other in store.devices().values():
+            if other.get("arm_id") == device["id"] and other["id"] != (camera or {}).get("id"):
+                other["arm_id"] = None
+                store.put(other)
+        store.put(device)
+
+    def link_camera(camera: dict[str, Any]) -> None:
+        found = arm_for(camera)
+        if found is None:
+            return
+        camera["arm_id"] = found["id"]
+        if found["kind"] != "sim" and not (found.get("arm") or {}).get("camera"):
+            assign(found, camera_record(camera))
+
+    async def builtin(device: dict[str, Any], lang: str) -> dict[str, Any] | None:
+        """Gotowe operacje dla ramienia i kamery, bez AI. ``None``: urządzenie bez gotowego zestawu."""
+
+        def answer(types: Any, advice: str, kind: str) -> dict[str, Any]:
+            raw = profiles.operations_for(types, lang)
+            good, problems = operations.validate_all(raw, device["kind"])
+            return {"operations": good, "rejected": problems, "advice": ADVICE[advice][lang], "builtin": kind}
+
+        try:
+            found = await asyncio.to_thread(robot.identify, device)
+        except arm.DeviceError as exc:
+            raise _bad(str(exc)) from None
+        except ValueError:
+            found = None
+        if found:
+            data = dict(device.get("arm") or {})
+            data["driver"] = found["driver"]
+            if found["port"]:
+                data["port"] = found["port"]
+            device["arm"] = data
+            store.put(device)  # tylko rozpoznanie: sposób rozmowy z ramieniem
+            return answer(tuple(profiles.TYPES), "arm", "arm")
+        if is_camera(device):
+            if arm_for(device):
+                return answer(profiles.THROUGH_CAMERA, "camera", "camera")
+            return answer(("camera.photo", "camera.find"), "camera_alone", "camera")
+        if device["kind"] == "serial" and (device.get("info") or {}).get("vid") == "1a86":
+            # AI i tak może coś zaproponować, ale najpierw mówimy o Wi-Fi
+            return {"operations": [], "rejected": [], "advice": ADVICE["ch340"][lang]}
+        return None
+
+    @router.post("/simulator")
+    async def add_simulator(body: Simulator, _: Any = admin, s: Any = session) -> dict[str, Any]:
+        """Symulator ramienia jako urządzenie: nic nie trzeba uruchamiać."""
+        name = "Arm simulator" if body.lang == "en" else "Symulator ramienia"
+        device = known({"key": "sim:arm", "kind": "sim", "name": name, "address": "sim", "info": {}})
+        if store.get(device["id"]) is None:
+            device["arm"] = {"driver": "acebott"}
+            store.put(device)
+        return await one(s, device["id"])
+
+    async def arm_device(ident: str) -> dict[str, Any]:
+        device = await find(ident)
+        if not is_arm(device):
+            raise _bad("To urządzenie nie jest ramieniem. Najpierw kliknij Generuj operacje.")
+        return device
+
+    async def acting(action: Any, *args: Any) -> Any:
+        try:
+            return await asyncio.to_thread(action, *args)
+        except (arm.DeviceError, operations.Invalid, ImportError, ValueError, OSError) as exc:
+            raise _bad(str(exc)) from None
+
+    def arm_view(device: dict[str, Any]) -> dict[str, Any]:
+        data = device.get("arm") or {}
+        sim = robot.sim_camera(device)
+        camera = data.get("camera")
+        camera_id = "sim" if sim else (camera or {}).get("id")
+        calibration = robot.calibration_of(device, camera_id) if camera_id else None
+        driver = robot.driver_of(device)
+        values = robot.settings_of(device)
+        return {
+            "role": "arm",
+            "driver": driver,
+            "port": data.get("port"),
+            "simulator": device["kind"] == "sim",
+            "camera": {"id": camera_id, "name": (camera or {}).get("name"), "kind": (camera or {}).get("kind"),
+                       "config": (camera or {}).get("config") or {}} if camera_id else None,
+            "calibration": {k: calibration[k] for k in ("errors", "max_error")} if calibration else None,
+            "settings": values,
+        }
+
+    @router.get("/devices/{ident}/arm")
+    async def arm_status(ident: str, _: Any = admin) -> dict[str, Any]:
+        """Dla ramienia: kamera, kalibracja i ustawienia. Dla kamery: jej ramię."""
+        device = await find(ident)
+        if is_arm(device):
+            return arm_view(device)
+        if not is_camera(device):
+            return {"role": None}
+        found = store.get(device["arm_id"]) if device.get("arm_id") else arm_for(device)
+        if found is None:
+            return {"role": "camera", "arm": None}
+        calibrated = robot.calibration_of(found, device["id"]) is not None
+        return {"role": "camera", "arm": {"id": found["id"], "name": found["name"], "calibrated": calibrated,
+                                          "allow_writes": found["allow_writes"]}}
+
+    @router.get("/cameras")
+    async def cameras(arm_id: str = "", q: str = "", limit: int = 20, offset: int = 0, _: Any = admin) -> dict[str, Any]:
+        found = [
+            {"id": d["id"], "name": d["name"], "address": d["address"]}
+            for d in (await everything()).values()
+            if (is_camera(d) or d["kind"] == "network") and not is_arm(d) and d["id"] != arm_id
+        ]
+        chosen = store.get(arm_id) if arm_id else None
+        if chosen and (chosen["kind"] == "sim" or chosen["address"] in ("127.0.0.1", "localhost")):
+            found.insert(0, {"id": "sim", "name": "sim", "address": "sim"})
+        found = [d for d in found if q.lower() in f"{d['name']} {d['address']}".lower()]
+        offset, limit = max(offset, 0), min(max(limit, 1), 200)
+        return {"items": found[offset : offset + limit], "total": len(found)}
+
+    @router.put("/devices/{ident}/camera")
+    async def set_camera(ident: str, body: CameraChoice, _: Any = admin) -> dict[str, Any]:
+        device = await arm_device(ident)
+        camera = None
+        if body.camera_id == "sim":
+            camera = None if device["kind"] == "sim" else {"id": "sim", "sim": True, "name": "sim"}
+        elif body.camera_id:
+            found = await find(body.camera_id)
+            config = None
+            if found["kind"] == "network":
+                try:
+                    config = {"scheme": body.scheme, "port": body.port, "path": operations.clean_path(body.path)}
+                except operations.Invalid as exc:
+                    raise _bad(str(exc)) from None
+            camera = camera_record(found, config)
+            assign(device, camera)
+            found["arm_id"] = device["id"]
+            store.put(found)
+            return arm_view(device)
+        assign(device, camera)
+        return arm_view(device)
+
+    @router.put("/devices/{ident}/arm-settings")
+    async def set_arm(ident: str, body: ArmSettings, _: Any = admin) -> dict[str, Any]:
+        device = await arm_device(ident)
+        before = robot.settings_of(device)
+        for name, value in body.settings.items():
+            low, high = robot.SETTING_LIMITS.get(name, (None, None))
+            if low is None or not low <= value <= high:
+                raise _bad(f"{name}: dozwolone od {low} do {high}." if low is not None else f"Nieznane: {name}.")
+        data = dict(device.get("arm") or {})
+        data["settings"] = {**(data.get("settings") or {}), **body.settings}
+        if body.port:
+            data["port"] = body.port
+        # zmiana wymiarów albo wysokości klocka przesuwa to, co zmierzyła kalibracja
+        if any(before.get(k) != v for k, v in body.settings.items() if k in ("block_h", "base_h", "upper", "fore", "base_center")):
+            data.pop("calibration", None)
+        device["arm"] = data
+        store.put(device)
+        return arm_view(device)
+
+    @router.post("/devices/{ident}/photo")
+    async def photo(ident: str, _: Any = admin) -> dict[str, Any]:
+        device = store.runtime(await find(ident))
+
+        def take() -> dict[str, Any]:
+            if is_arm(device):
+                return robot.image(robot.snapshot(device))
+            return robot.image(vision.capture({**device, "config": {}}))
+
+        shot = await acting(take)
+        mime, data = shot.pop("_image")
+        return {**shot, "image": f"data:{mime};base64,{data}"}
+
+    @router.get("/devices/{ident}/calibration")
+    async def calibration_plan(ident: str, _: Any = admin) -> dict[str, Any]:
+        device = store.runtime(await arm_device(ident))
+        await acting(robot.camera_of, device)
+        return {"points": await acting(robot.calibration_points, device)}
+
+    @router.post("/devices/{ident}/calibration/move", status_code=204)
+    async def calibration_move(ident: str, body: Point, _: Any = admin) -> None:
+        await acting(robot.show_point, store.runtime(await arm_device(ident)), body.x, body.y)
+
+    @router.put("/devices/{ident}/calibration")
+    async def save_calibration(ident: str, body: Calibration, _: Any = admin) -> dict[str, Any]:
+        device = await arm_device(ident)
+        result = await acting(robot.calibrate, device, [p.model_dump() for p in body.points])
+        device["arm"] = {**(device.get("arm") or {}), "calibration": result}
+        store.put(device)
+        return arm_view(device)
+
+    @router.delete("/devices/{ident}/calibration", status_code=204)
+    async def drop_calibration(ident: str, _: Any = admin) -> None:
+        device = await arm_device(ident)
+        (device.get("arm") or {}).pop("calibration", None)
+        store.put(device)
+
+    @router.post("/devices/{ident}/arm-stop", status_code=204)
+    async def arm_stop(ident: str, _: Any = admin) -> None:
+        await acting(robot.stop, store.runtime(await arm_device(ident)))
+
+    @router.post("/devices/{ident}/sim-reset", status_code=204)
+    async def sim_reset(ident: str, _: Any = admin) -> None:
+        device = await arm_device(ident)
+        if device["kind"] != "sim":
+            raise _bad("To nie jest symulator.")
+        for suffix in ("world.json", "pose.json"):
+            (store.spec_path(ident).parent / f"{ident}.{suffix}").unlink(missing_ok=True)
 
     async def write_trigger(s: Any, p: Any, body: SaveTrigger, trigger_id: str | None) -> dict[str, str]:
         if not can_trigger:

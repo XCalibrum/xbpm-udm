@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+- Ready operations without AI for a robot arm and for a camera: **Generate operations** recognises the arm (ACEBOTT QD022
+  with the vendor firmware over Wi-Fi, or the XBPM sketch over USB) and the camera.
+- Still photo as an MCP image, finding coloured blocks in table millimetres, calibration by clicking the gripper tip,
+  picking, placing and moving a block with inverse kinematics and reach checks.
+- Arm simulator as a device: nothing to start. It can also run as a network device that acts like the real board.
+- Optional ESP32 sketch for a 4 servo arm in `firmware/xbpm_arm`.
+
 ## 0.4.0
 - A trigger is now created in XBPM's trigger services, as the Device kind next to webhook and SOAP: choose the device, what to listen to and how often to check. Test listening and conditions are optional. Requires XBPM with add-on trigger forms.
 - The device page lists what can be listened to, read-only.

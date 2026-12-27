@@ -3,6 +3,7 @@
 import { api, humanMessage, t as hostText, ui } from "@xbpm/sdk";
 import { useEffect, useState } from "react";
 import { Route, Routes } from "react-router-dom";
+import { CalibratePage } from "./arm";
 import { DevicePage, TryPage } from "./device";
 import { AddPage, DeviceList, ScanPage } from "./list";
 import { useTexts } from "./texts";
@@ -18,6 +19,7 @@ export function Page() {
       <Route path="new/network" element={<AddPage />} />
       <Route path="new/scan" element={<ScanPage />} />
       <Route path=":deviceId" element={<DevicePage />} />
+      <Route path=":deviceId/calibrate" element={<CalibratePage />} />
       <Route path=":deviceId/try/:opName" element={<TryPage />} />
     </Routes>
   );
