@@ -5,7 +5,7 @@
   with the vendor firmware over Wi-Fi, or the XBPM sketch over USB) and the camera.
 - Still photo as an MCP image, finding coloured blocks in table millimetres, calibration by clicking the gripper tip,
   picking, placing and moving a block with inverse kinematics and reach checks.
-- Arm simulator as a device: nothing to start. It can also run as a network device that acts like the real board.
+- A board simulator for development and tests (`python python/udm_addon/sim.py`), not offered in XBPM.
 - Optional ESP32 sketch for a 4 servo arm in `firmware/xbpm_arm`.
 
 ## 0.4.0

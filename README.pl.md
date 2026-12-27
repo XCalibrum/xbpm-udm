@@ -37,18 +37,6 @@ Gotowe operacje dla ramienia 4 osiowego (sprawdzone na symulatorze, ze wzorem **
 **Generuj operacje** daje je od razu, bez AI: wystarczy przejrzeć, zostawić zaznaczone i zapisać. Dla innych urządzeń
 operacje nadal proponuje AI.
 
-### Od razu, bez sprzętu
-
-1. **MCP → UDM → Dodaj symulator ramienia**.
-2. **Generuj operacje**, potem **Zapisz wybrane**.
-3. Włącz **Zezwól na zapis do urządzenia**.
-4. W sekcji **Kamera i kalibracja** kliknij **Kalibruj**. Dla każdego punktu: **Ustaw ramię i zrób zdjęcie**, klik na
-   końcu chwytaka (czarny kwadrat), **Następny**. Na koniec **Oblicz i zapisz**.
-5. Przy operacji **Przenieś klocek** kliknij trójkąt i uruchom na przykład `{"color": "red", "x": 130, "y": -5}`.
-6. Dla agenta: w skillu dodaj serwer MCP symulatora i wpisz instrukcję, na przykład: „Do przenoszenia klocków używaj
-   move_object. Położenie podawaj w mm: x do przodu od podstawy ramienia, y w lewo. Przed chwytaniem sprawdź
-   find_objects, przy błędzie przerwij i zgłoś go”. Potem poproś agenta o przeniesienie czerwonego klocka.
-
 ### Co przygotować do prawdziwego ramienia ACEBOTT QD022
 
 - **Nic nie trzeba wgrywać.** UDM steruje firmware producenta (przykład APP albo Web) przez Wi-Fi.

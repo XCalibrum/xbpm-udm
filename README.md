@@ -38,18 +38,6 @@ Ready operations for a 4 axis arm (modelled on **ACEBOTT QD022**, checked on the
 **Generate operations** gives them at once, without AI: review, keep them ticked and save. For other devices AI still
 proposes the operations.
 
-### Right now, without hardware
-
-1. **MCP → UDM → Add arm simulator**.
-2. **Generate operations**, then **Save selected**.
-3. Switch on **Allow writing to the device**.
-4. In **Camera and calibration** click **Calibrate**. For each point: **Move the arm and take a photo**, click the tip of
-   the gripper (the black square), **Next**. Finally **Compute and save**.
-5. Try **Move a block** with for example `{"color": "red", "x": 130, "y": -5}`.
-6. For an agent: add the simulator's MCP server to a skill, with instructions such as: "Use move_object to move blocks.
-   Positions are in mm: x forward from the arm base, y to the left. Check find_objects before picking, stop and report
-   on any error". Then ask the agent to move the red block.
-
 ### What to prepare for the real ACEBOTT QD022
 
 - **Nothing to flash.** UDM drives the vendor firmware (APP or Web example) over Wi-Fi.

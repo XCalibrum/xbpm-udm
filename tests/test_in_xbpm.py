@@ -203,9 +203,16 @@ async def test_arm_simulator_without_ai(client, container, monkeypatch):
 
     monkeypatch.setattr(container.runs, "complete", no_ai)
     assert (await client.post("/api/addons/upload", content=PACKAGE.read_bytes())).status_code == 200
-    added = await client.post("/api/x/udm/simulator", json={"lang": "pl"})
-    assert added.status_code == 200, added.text
-    ident = added.json()["id"]
+    await client.get("/api/x/udm/devices")  # ładuje moduły dodatku
+    from udm_addon import store
+
+    # symulator istnieje tylko dla testów, w interfejsie nie da się go dodać
+    ident = "sim1"
+    store.Store(Path(container.settings.data_dir) / "addons-data" / "udm").put(
+        {"id": ident, "key": "sim:arm", "kind": "sim", "name": "Symulator", "address": "sim", "info": {},
+         "arm": {"driver": "acebott"}, "allow_writes": False, "allow_keys": False, "operations": [], "events": [],
+         "presets": [], "mcp_server_id": None}
+    )
     base = f"/api/x/udm/devices/{ident}"
     proposal = (await client.post(f"{base}/generate", json={"hint": "", "lang": "pl"})).json()
     assert proposal["builtin"] == "arm" and not proposal["rejected"], proposal
@@ -285,7 +292,7 @@ async def test_network_arm_and_usb_camera(client, container, monkeypatch):
         assert status["arm"]["id"] == arm_id and status["arm"]["calibrated"] is False, status
         assert (await client.get(f"{arm_base}/arm")).json()["camera"]["id"] == cam_id
         found = await client.get(f"/api/x/udm/cameras?arm_id={arm_id}")
-        assert [d["id"] for d in found.json()["items"]] == ["sim", cam_id]
+        assert [d["id"] for d in found.json()["items"]] == [cam_id]
 
         refused = await client.post(f"{cam_base}/operations/home/run", json={})
         assert refused.status_code == 422 and "zapis" in refused.text

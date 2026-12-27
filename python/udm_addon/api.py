@@ -43,10 +43,6 @@ class Generate(BaseModel):
     lang: str = Field(default="pl", max_length=5)
 
 
-class Simulator(BaseModel):
-    lang: str = Field(default="pl", max_length=5)
-
-
 class CameraChoice(BaseModel):
     #: identyfikator kamery, ``sim`` = kamera symulatora, ``None`` = bez kamery
     camera_id: str | None = Field(default=None, max_length=64)
@@ -638,16 +634,6 @@ def create_router(host: Any) -> APIRouter:
             return {"operations": [], "rejected": [], "advice": ADVICE["ch340"][lang]}
         return None
 
-    @router.post("/simulator")
-    async def add_simulator(body: Simulator, _: Any = admin, s: Any = session) -> dict[str, Any]:
-        """Symulator ramienia jako urządzenie: nic nie trzeba uruchamiać."""
-        name = "Arm simulator" if body.lang == "en" else "Symulator ramienia"
-        device = known({"key": "sim:arm", "kind": "sim", "name": name, "address": "sim", "info": {}})
-        if store.get(device["id"]) is None:
-            device["arm"] = {"driver": "acebott"}
-            store.put(device)
-        return await one(s, device["id"])
-
     async def arm_device(ident: str) -> dict[str, Any]:
         device = await find(ident)
         if not is_arm(device):
@@ -702,7 +688,7 @@ def create_router(host: Any) -> APIRouter:
             if (is_camera(d) or d["kind"] == "network") and not is_arm(d) and d["id"] != arm_id
         ]
         chosen = store.get(arm_id) if arm_id else None
-        if chosen and (chosen["kind"] == "sim" or chosen["address"] in ("127.0.0.1", "localhost")):
+        if chosen and (chosen["kind"] == "sim"):
             found.insert(0, {"id": "sim", "name": "sim", "address": "sim"})
         found = [d for d in found if q.lower() in f"{d['name']} {d['address']}".lower()]
         offset, limit = max(offset, 0), min(max(limit, 1), 200)

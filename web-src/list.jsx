@@ -112,15 +112,6 @@ export function DeviceList() {
       title="UDM"
       actions={
         <div className="flex flex-wrap gap-2">
-          {items && !items.some((d) => d.kind === "sim" && d.saved) && (
-            <Button onClick={() => void run(async () => {
-              const device = await api("/x/udm/simulator", { method: "POST", body: { lang: locale } });
-              navigate(`${HOME}/${device.id}`);
-            })}>
-              <Bot size={14} aria-hidden />
-              {t("add_simulator")}
-            </Button>
-          )}
           <LinkButton to={`${HOME}/new/scan`}>
             <Radar size={14} aria-hidden />
             {t("scan")}
