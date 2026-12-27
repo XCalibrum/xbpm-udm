@@ -97,10 +97,39 @@ def test_try_out_counts_matching_messages():
     assert result["matches"] == [1] and result["sample"]["temp"] == 99
 
 
-def test_prompt_has_messages_and_only_allowed_sources():
-    text = generator.build_trigger_prompt(MOUSE, "klik", None, [{"button": "left"}])
-    assert "input.button" in text and "input.key" not in text and '"left"' in text
-    assert generator.parse('x {"triggers": [1]}', "triggers") == [1]
+def test_listenable_events_of_a_device():
+    read = {"name": "t", "title": "Temperatura", "type": "http.request", "permission": "read", "params": [],
+            "config": {"scheme": "http", "method": "GET", "port": 80, "path": "/t"}}
+    device = {**NETWORK, "operations": [read, {**read, "permission": "control"}], "events": [read]}
+    found = events.listenable(device)
+    polled = [e for e in found if e["source"]["type"] == "poll.change"]
+    assert [(e["title"], e["command"]) for e in polled] == [("Temperatura", "http.request GET /t")]
+    assert [e["id"] for e in found[1:]] == ["tcp.lines", "camera.motion", "device.presence"]
+    config = polled[0]["source"]["config"] | {"interval_s": 60}
+    assert events.source({"type": "poll.change", "config": config}, device)["config"]["interval_s"] == 60
+    printer = {**NETWORK, "kind": "printer"}
+    assert [e["command"] for e in events.listenable(printer)][:2] == ["printer.status", "printer.jobs"]
+    assert events.source({"type": "device.presence"}, MOUSE)["config"] == {"interval_s": 3}
+
+
+def test_trigger_prompt_has_only_allowed_sources():
+    text = generator.build_trigger_prompt(MOUSE)
+    assert "input.button" in text and "input.key" not in text
+
+
+def test_preset_disappears_with_its_read():
+    read = {"name": "s", "title": "Stan", "type": "printer.status", "config": {}}
+    config = {"interval_s": 30, "watch": "", "request": {"type": "printer.status", "config": {}}}
+    preset = {"event_name": "e", "source": {"type": "poll.change", "config": config}, "template": "", "conditions": []}
+    printer = {**NETWORK, "kind": "printer", "presets": [preset]}
+    assert [p["trigger"] for p in events.presets(printer)] == [preset]
+    assert events.presets({**NETWORK, "presets": [preset], "events": [read | {"type": "ipp.jobs"}]}) == []
+
+
+def test_events_prompt_lists_reads_only():
+    text = generator.build_events_prompt(NETWORK, ["http.request GET /t"])
+    assert "http.request GET /t" in text and "serial.exchange" not in text
+    assert generator.parse('x {"events": [1]}', "events") == [1]
 
 
 # ---------------------------------------------------------------- źródła
@@ -269,7 +298,7 @@ def test_missing_helper_and_install(tmp_path, monkeypatch):
         exe.write_bytes(b"")
 
     monkeypatch.setattr(helpers.subprocess, "run", fake_run)
-    found = {s["type"]: s["missing"] for s in events.describe(camera)}
+    found = {e["id"]: e["missing"] for e in events.listenable(camera)}
     assert found["device.presence"] == [] and found["camera.motion"][0]["can_install"]
     with pytest.raises(ValueError):
         helpers.install("format")
@@ -283,8 +312,8 @@ def test_missing_helper_and_install(tmp_path, monkeypatch):
 
 
 def test_advice_is_optional():
-    assert generator.advice('{"triggers": [], "advice": " Zainstaluj sterownik CH340. "}', "triggers") == "Zainstaluj sterownik CH340."
-    assert generator.advice('{"triggers": []}', "triggers") == ""
+    assert generator.advice('{"events": [], "advice": " Zainstaluj sterownik CH340. "}', "events") == "Zainstaluj sterownik CH340."
+    assert generator.advice('{"events": []}', "events") == ""
     assert "zajęty" in generator.build_help_prompt(SERIAL, "Port zajęty", "nasłuch")
 
 

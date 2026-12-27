@@ -7,6 +7,7 @@ tekstu, bez wyrażeń regularnych, więc zły wzór nie zatrzyma serwera.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
@@ -58,14 +59,14 @@ SOURCES: dict[str, tuple[str, list[dict[str, Any]]]] = {
         "opcjonalna ścieżka pola, którego zmiana się liczy, request: {type, config}} z typem operacji odczytu bez "
         "parametrów. Komunikat: pola odpowiedzi oraz changed (lista zmienionych pól) i previous (poprzedni stan)",
         [
-            {"name": "request", "type": "operation", "default": None},
             {"name": "interval_s", "type": "integer", "default": 30},
             {"name": "watch", "type": "text", "default": ""},
         ],
     ),
     "device.presence": (
-        "Podłączenie i odłączenie urządzenia. config: {}. Komunikat: {state: connected|disconnected}",
-        [],
+        "Podłączenie i odłączenie urządzenia. config: {interval_s: co ile sekund sprawdzać, 2 do 86400}. "
+        "Komunikat: {state: connected|disconnected}",
+        [{"name": "interval_s", "type": "integer", "default": 15}],
     ),
 }
 _NETWORK_CAMERA = [
@@ -93,14 +94,85 @@ def sources_for(device: dict[str, Any]) -> list[str]:
     return [*own, "device.presence"]
 
 
-def describe(device: dict[str, Any]) -> list[dict[str, Any]]:
-    """Źródła urządzenia z polami formularza."""
+def presence_interval(device: dict[str, Any]) -> int:
+    return 3 if device["kind"] in ("serial", "input") else 15
+
+
+def reads(device: dict[str, Any]) -> list[dict[str, Any]]:
+    """Odczyty, których zmianę można śledzić: wbudowane, zapisane operacje i znalezione przez AI."""
+    if "poll.change" not in sources_for(device):
+        return []
+    built = []
+    if device["kind"] == "printer":
+        built = [{"name": n, "type": n, "config": {}} for n in ("printer.status", "printer.jobs")]
+    elif device["kind"] == "network" and 631 in ((device.get("info") or {}).get("ports") or []):
+        built = [{"name": "ipp_status", "type": "ipp.status", "config": {"port": 631, "path": "/ipp/print"}}]
+    saved = [
+        o for o in device.get("operations") or []
+        if o["type"] in POLLED and o["permission"] == "read" and not o["params"]
+    ]
+    out: dict[str, dict[str, Any]] = {}
+    # zapisane i znalezione mają czytelniejsze nazwy, więc zastępują wbudowane o tym samym odczycie
+    for op in [*built, *(device.get("events") or []), *saved]:
+        out[request_id(op)] = op
+    return list(out.values())
+
+
+def request_id(op: dict[str, Any]) -> str:
+    data = json.dumps([op["type"], op["config"]], sort_keys=True, ensure_ascii=False)
+    return "poll:" + hashlib.sha256(data.encode("utf-8")).hexdigest()[:12]
+
+
+def command_of(op: dict[str, Any]) -> str:
+    """Dokładnie to, co będzie wysyłane do urządzenia przy każdym sprawdzeniu."""
+    config = op["config"]
+    sent = config.get("send") or (f"{config.get('method', 'IPP')} {config['path']}" if "path" in config else "")
+    extra = " ".join(json.dumps(config[k], ensure_ascii=False) for k in ("query", "body") if k in config)
+    return " ".join(p for p in (op["type"], str(sent), extra) if p)
+
+
+def listenable(device: dict[str, Any]) -> list[dict[str, Any]]:
+    """Na co można nasłuchiwać: każda pozycja to gotowe źródło i pola do ustawienia."""
     out = []
     for name in sources_for(device):
+        if name == "poll.change":
+            continue
         fields = list(SOURCES[name][1])
         if name == "camera.motion" and device["kind"] == "network":
             fields += _NETWORK_CAMERA
-        out.append({"type": name, "fields": fields, "missing": helpers.missing(name)})
+        if name == "device.presence":
+            fields = [{**fields[0], "default": presence_interval(device)}]
+        out.append({
+            "id": name, "title": None, "command": "", "source": {"type": name, "config": {}},
+            "fields": fields, "missing": helpers.missing(name),
+        })
+    polled = [
+        {
+            "id": request_id(op),
+            "title": op.get("title"),
+            "command": command_of(op),
+            "source": {"type": "poll.change", "config": {"request": {"type": op["type"], "config": op["config"]}}},
+            "fields": list(SOURCES["poll.change"][1]),
+            "missing": [],
+        }
+        for op in reads(device)
+    ]
+    return [*polled, *out]
+
+
+def preset_id(trigger: dict[str, Any]) -> str:
+    data = json.dumps([trigger[k] for k in ("event_name", "source", "template", "conditions")], sort_keys=True)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()[:12]
+
+
+def presets(device: dict[str, Any]) -> list[dict[str, Any]]:
+    """Przyjęte propozycje, które nadal mają z czego czytać (odczyt usuniętej operacji znika z listy)."""
+    known = {request_id(o) for o in reads(device)}
+    out = []
+    for trigger in device.get("presets") or []:
+        request = trigger["source"]["config"].get("request")
+        if not request or request_id(request) in known:
+            out.append({"id": preset_id(trigger), "trigger": trigger})
     return out
 
 
@@ -139,6 +211,9 @@ def source(raw: Any, device: dict[str, Any]) -> dict[str, Any]:
                 raise Invalid("scheme: rtsp albo http.")
             config["port"] = int(_number(given.get("port", 554), 1, 65535, "port"))
             config["path"] = operations.clean_path(given.get("path", "/"))
+    elif kind == "device.presence":
+        interval = given.get("interval_s", presence_interval(device))
+        config["interval_s"] = int(_number(interval, 2, 86400, "interval_s"))
     elif kind == "poll.change":
         config["interval_s"] = int(_number(given.get("interval_s", 30), 5, 86400, "interval_s"))
         watch = str(given.get("watch") or "").strip()

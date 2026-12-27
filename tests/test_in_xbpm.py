@@ -86,7 +86,7 @@ async def test_whole_flow(client, container, settings, tmp_path, monkeypatch):
 
 
 async def test_device_message_becomes_an_event(client, container, monkeypatch):
-    """Nasłuch na żywo, propozycja AI z odebranych komunikatów, zapis i zdarzenie w dzienniku XBPM."""
+    """Nowe odczyty od AI, nasłuch na żywo, usługa z formularza platformy i zdarzenie w dzienniku XBPM."""
     if not hasattr(Host, "save_trigger"):
         pytest.skip("ten XBPM nie ma jeszcze zdarzeń z dodatków")
     server = socket.create_server(("127.0.0.1", 0))
@@ -103,22 +103,26 @@ async def test_device_message_becomes_an_event(client, container, monkeypatch):
 
     threading.Thread(target=serve, daemon=True).start()
     source = {"type": "tcp.lines", "config": {"port": server.getsockname()[1]}}
-    proposed = {
-        "name": "Za gorąco", "event_name": "za_goraco", "source": source, "template": "T:{temp} H:{hum}",
-        "conditions": [{"field": "temp", "op": "gt", "value": 80}],
-    }
+    found = {"name": "weight", "title": "Waga", "type": "tcp.exchange", "config": {"port": 9100, "send": "W?"}}
 
     async def fake_ai(prompt, *args, **kwargs):
-        assert "T:95 H:2" in prompt
-        return json.dumps({"triggers": [proposed, {"name": "zły", "event_name": "x", "source": {"type": "shell"}}]})
+        assert "Już znane" in prompt
+        return json.dumps({"events": [found, {"name": "zly", "type": "shell.exec"}]})
 
     monkeypatch.setattr(container.runs, "complete", fake_ai)
     container.triggers.retry_delay = 0.05
     installed = await client.post("/api/addons/upload", content=PACKAGE.read_bytes())
     assert installed.status_code == 200 and installed.json()["triggers"]["pl"] == "Urządzenie"
     added = await client.post("/api/x/udm/devices", json={"host": "127.0.0.1", "name": "Piec"})
-    base = f"/api/x/udm/devices/{added.json()['id']}"
-    assert "tcp.lines" in [s["type"] for s in (await client.get(f"{base}/triggers")).json()["sources"]]
+    ident = added.json()["id"]
+    base = f"/api/x/udm/devices/{ident}"
+    before = (await client.get(f"{base}/events")).json()["events"]
+    assert "tcp.lines" in [e["id"] for e in before]
+    discovered = (await client.post(f"{base}/events/discover")).json()
+    assert discovered["added"] == 1 and discovered["rejected"]
+    assert "tcp.exchange W?" in [e["command"] for e in discovered["events"]]
+    options = (await client.get("/api/x/udm/device-options?q=pie")).json()
+    assert [d["name"] for d in options["items"]] == ["Piec"]
 
     listening = await client.post(f"{base}/listen", json={"source": source})
     assert listening.status_code == 200, listening.text
@@ -130,10 +134,6 @@ async def test_device_message_becomes_an_event(client, container, monkeypatch):
     messages = [m["message"] for m in heard["messages"]]
     assert messages == [{"text": "T:20 H:1"}, {"text": "T:95 H:2"}], heard
 
-    proposal = await client.post(f"{base}/triggers/propose", json={"source": source, "messages": messages})
-    assert proposal.status_code == 200, proposal.text
-    assert proposal.json()["rejected"] and proposal.json()["advice"] == ""
-
     async def helpful_ai(prompt, *args, **kwargs):
         assert "Port zajęty" in prompt
         return "1. Zamknij inny program."
@@ -142,10 +142,25 @@ async def test_device_message_becomes_an_event(client, container, monkeypatch):
     helped = await client.post(f"{base}/help", json={"error": "Port zajęty", "context": "nasłuch"})
     assert helped.json()["text"] == "1. Zamknij inny program."
     assert (await client.post("/api/x/udm/helpers/inny/install")).status_code == 422
-    first = proposal.json()["triggers"][0]
-    assert first["matches"] == [1] and first["sample"]["temp"] == 95
 
-    saved = await client.post(f"{base}/triggers", json={"trigger": first["trigger"], "sample": first["sample"]})
+    trigger = {"source": source, "template": "T:{temp} H:{hum}", "conditions": [{"field": "temp", "op": "gt", "value": 80}]}
+    check = await client.post(f"{base}/triggers/check", json={"trigger": {**trigger, "name": "x", "event_name": "x"}, "messages": messages})
+    assert check.json()["matches"] == [1] and check.json()["sample"]["temp"] == 95
+
+    async def proposing_ai(prompt, *args, **kwargs):
+        proposed = {**trigger, "name": "Za gorąco", "event_name": "za_goraco"}
+        return json.dumps({"triggers": [proposed, {"name": "zly", "event_name": "x", "source": {"type": "shell"}}]})
+
+    monkeypatch.setattr(container.runs, "complete", proposing_ai)
+    proposal = (await client.post(f"{base}/triggers/propose")).json()
+    assert [t["name"] for t in proposal["triggers"]] == ["Za gorąco"] and proposal["rejected"]
+    added_preset = (await client.post(f"{base}/presets", json={"trigger": proposal["triggers"][0]})).json()
+    assert [p["trigger"]["name"] for p in (await client.get(f"{base}/events")).json()["presets"]] == ["Za gorąco"]
+    removed = await client.delete(f"{base}/presets/{added_preset['presets'][0]['id']}")
+    assert removed.json()["presets"] == []
+
+    body = {"name": "Za gorąco", "event_name": "za_goraco", "device_id": ident, "trigger": trigger, "sample": check.json()["sample"]}
+    saved = await client.post("/api/x/udm/trigger-services", json=body)
     assert saved.status_code == 200, saved.text
     service = f"/api/trigger-services/{saved.json()['id']}"
     await container.triggers.reconcile_consumers()
@@ -165,11 +180,11 @@ async def test_device_message_becomes_an_event(client, container, monkeypatch):
     sample = (await client.get("/api/trigger-services/event-sample?event=za_goraco")).json()["payload"]
     assert sample["hum"] == 2
 
-    renamed = {**first["trigger"], "event_name": "piec"}
-    item = f"{base}/triggers/{saved.json()['id']}"
-    assert (await client.put(item, json={"trigger": renamed})).status_code == 200
-    listed = (await client.get(f"{base}/triggers")).json()["items"]
-    assert [i["event_name"] for i in listed] == ["piec"]
+    item = f"/api/x/udm/trigger-services/{saved.json()['id']}"
+    assert (await client.get(item)).json()["device_id"] == ident
+    assert (await client.put(item, json={**body, "event_name": "piec"})).status_code == 200
+    assert (await client.get(service)).json()["event_name"] == "piec"
+    assert [i["name"] for i in (await client.get(f"{base}/triggers")).json()["items"]] == ["Za gorąco"]
 
     assert (await client.delete("/api/addons/udm")).status_code == 204
     left = (await client.get(service)).json()

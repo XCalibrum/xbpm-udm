@@ -3,10 +3,10 @@ import { api, humanMessage, t as hostText, ui } from "@xbpm/sdk";
 import { Play, Sparkles, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { EventsCard } from "./events";
 import { Advice, Problem } from "./help";
 import { Status } from "./list";
 import { useTexts } from "./texts";
-import { Triggers } from "./triggers";
 
 const TONE = { read: "text-success", control: "text-warning", critical: "text-danger" };
 
@@ -244,6 +244,7 @@ export function DevicePage() {
           {Object.entries(device.info).map(([k, v]) => ` · ${k}: ${Array.isArray(v) ? v.join(", ") : v}`)}
         </p>
         <Switch label={t("writes")} info={t("writes_info")} checked={device.allow_writes} onChange={(allow_writes) => void change({ allow_writes })} />
+        {device.kind === "input" && device.info.input === "keyboard" && <Switch label={t("allow_keys")} info={t("allow_keys_info")} checked={Boolean(device.allow_keys)} onChange={(allow_keys) => void change({ allow_keys })} />}
       </Card>
 
       <Card title={device.operations.length ? t("regenerate") : t("generate")} collapseKey="udm.generate">
@@ -255,10 +256,9 @@ export function DevicePage() {
           </Button>
         </div>
         <ProgressIndicator active={busy === "generate"} step={t("generating")} />
-      </Card>
-
-      {proposal && (
-        <Card title={t("proposal")} initialCollapsed={false}>
+        {proposal && (
+          <section aria-label={t("proposal")} className="space-y-3 rounded-md border border-border p-3">
+            <p className="text-sm font-medium">{t("proposal")}</p>
           <Advice text={proposal.advice} />
           {proposal.rejected.length > 0 && <p className="text-xs text-warning">{t("rejected", { list: proposal.rejected.join("; ") })}</p>}
           {proposal.rows.map((row, index) => (
@@ -277,12 +277,11 @@ export function DevicePage() {
             <Button variant="primary" busy={busy === "save"} onClick={apply}>
               {t("apply")}
             </Button>
-            <Button variant="ghost" onClick={() => setProposal(null)}>
-              {t("cancel")}
-            </Button>
+            <Button onClick={() => setProposal(null)}>{t("cancel")}</Button>
           </div>
-        </Card>
-      )}
+          </section>
+        )}
+      </Card>
 
       <Card title={t("operations")} collapseKey="udm.operations">
         {!device.operations.length && <p className="text-sm text-muted">{t("no_operations")}</p>}
@@ -310,7 +309,8 @@ export function DevicePage() {
 
       {device.mcp_server_id && <UsedBy key={device.mcp_server_id} serverId={device.mcp_server_id} />}
 
-      <Triggers key={device.id} device={device} onConsent={(allow_keys) => void change({ allow_keys })} />
+      {/* klucz z operacjami: nowy odczyt od razu jest na liście */}
+      <EventsCard key={`${device.id}:${device.operations.map((o) => o.name).join()}`} deviceId={device.id} />
 
       {pending && (
         <Modal

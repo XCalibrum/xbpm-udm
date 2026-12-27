@@ -6,7 +6,7 @@ device can also start processes.
 
 Polski opis: [README.pl.md](README.pl.md).
 
-**Requires XBPM 0.4.4 or newer.** Triggers need a version with add-on events, otherwise their card says so.
+**Requires XBPM 0.4.4 or newer.** Triggers need XBPM with add-on forms in trigger services (newer than 0.5.4).
 
 ## Requirements
 
@@ -34,13 +34,14 @@ operations.
 
 ## Triggers: start a process from a device
 
-1. Open the device, in **Triggers** choose the source and click **Listen**. Use the device: click the mouse, scan a code,
-   move in front of the camera. Every message appears in the format in which it arrived.
-2. Click **Create trigger** next to a message, or describe what you need and click **Propose triggers**. AI uses the
-   received messages. You see how many of them match and exactly what the process will receive.
-3. Save. The trigger is an ordinary XBPM trigger service (with a log, start and stop, and a test event) and the message is
-   already its sample.
-4. In a process choose the **Event** start with the name of the event and design how it is handled.
+The **Triggers** section of the device page is a read-only list of what can be listened to. **Check for others** asks AI
+for more reads, **Propose triggers** for ready proposals that, once added, you pick in the service.
+
+1. In **Trigger services** add a service and choose the **Device (UDM)** kind.
+2. Choose the device and what to listen to. For reads and the connection set how often to check.
+3. Optionally add conditions or run **Test listening**: you see the messages and exactly what the process will receive.
+4. Enter the name and the event name and save. An enabled service listens.
+5. In a process choose the **Event** start with the name of the event and design how it is handled.
 
 | Device | Sources |
 |---|---|

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+- A trigger is now created in XBPM's trigger services, as the Device kind next to webhook and SOAP: choose the device, what to listen to and how often to check. Test listening and conditions are optional. Requires XBPM with add-on trigger forms.
+- The device page lists what can be listened to, read-only.
+- The connection check has its own interval.
+- "Check for others" and AI trigger proposals are in the Triggers section of the device page, without a hint field. Added proposals stay on the device and can be picked in the trigger service.
+- The AI proposal of operations is inside its section and Cancel is a regular button.
+
 ## 0.3.1
 - Adding a network device, scanning and trying an operation are subviews with their own address instead of dialogs, and so is editing a trigger.
 - Loaders while devices are detected, a device is loading and AI is working.

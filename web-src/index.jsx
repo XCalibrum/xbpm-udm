@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-/** Interfejs dodatku UDM: `Page` (menu MCP → UDM) i `Settings` (Ustawienia → Dodatki). */
+/** Interfejs dodatku UDM: `Page` (menu MCP → UDM), `Settings` (Ustawienia → Dodatki) i `TriggerForm` (usługi wyzwalające). */
 import { api, humanMessage, t as hostText, ui } from "@xbpm/sdk";
 import { useEffect, useState } from "react";
 import { Route, Routes } from "react-router-dom";
 import { DevicePage, TryPage } from "./device";
 import { AddPage, DeviceList, ScanPage } from "./list";
 import { useTexts } from "./texts";
+
+export { TriggerForm } from "./triggers";
 
 const RUNTIMES = ["claude-cli", "copilot-cli", "cursor-cli", "openai-compatible"];
 

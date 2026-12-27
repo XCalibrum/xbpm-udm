@@ -4,7 +4,7 @@ Dodatek do [XBPM](https://github.com/XCalibrum/abpm). Pokazuje urządzenia podł
 dla wybranego urządzenia operacje, a zatwierdzone dostają agenci jako serwer MCP. Komunikaty z urządzenia mogą też
 uruchamiać procesy.
 
-**Wymaga XBPM 0.4.4 lub nowszego.** Wyzwalacze potrzebują wersji ze zdarzeniami z dodatków, inaczej ich karta o tym mówi.
+**Wymaga XBPM 0.4.4 lub nowszego.** Wyzwalacze potrzebują XBPM z formularzem dodatku w usługach wyzwalających (nowszego niż 0.5.4).
 
 ## Wymagania
 
@@ -33,13 +33,14 @@ generuje operacje.
 
 ## Wyzwalacze: proces uruchamiany przez urządzenie
 
-1. Otwórz urządzenie, w karcie **Wyzwalacze** wybierz źródło i kliknij **Nasłuchuj**. Użyj urządzenia: kliknij myszą,
-   zeskanuj kod, porusz się przed kamerą. Każdy komunikat pojawia się w formacie, w jakim przyszedł.
-2. Kliknij **Utwórz wyzwalacz** przy komunikacie albo opisz potrzebę i kliknij **Zaproponuj wyzwalacze**. AI korzysta z
-   odebranych komunikatów. Widzisz, ile z nich pasuje i co dokładnie dostanie proces.
-3. Zapisz. Wyzwalacz to zwykła usługa wyzwalająca XBPM (dziennik, start i stop, testowe zdarzenie), a komunikat jest
-   już jej przykładem.
-4. W procesie wybierz start **Zdarzenie** o tej nazwie i zaprojektuj obsługę.
+Na stronie urządzenia sekcja **Wyzwalacze** pokazuje, na co można nasłuchiwać (tylko do odczytu). **Sprawdź, czy są inne**
+prosi AI o dalsze odczyty, a **Zaproponuj wyzwalacze** o gotowe propozycje, które po dodaniu wybierasz w usłudze.
+
+1. W **Usługach wyzwalających** dodaj usługę i wybierz rodzaj **Urządzenie (UDM)**.
+2. Wybierz urządzenie i to, na co nasłuchiwać. Dla odczytów i podłączenia ustaw, co ile sekund sprawdzać.
+3. Opcjonalnie dodaj warunki albo zrób **Próbny nasłuch**: widać komunikaty i dokładnie to, co dostanie proces.
+4. Podaj nazwę i nazwę zdarzenia i zapisz. Włączona usługa nasłuchuje.
+5. W procesie wybierz start **Zdarzenie** o tej nazwie i zaprojektuj obsługę.
 
 | Urządzenie | Źródła |
 |---|---|

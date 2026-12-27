@@ -54,10 +54,8 @@ class Listen(BaseModel):
     source: dict[str, Any]
 
 
-class Propose(BaseModel):
-    hint: str = Field(default="", max_length=4000)
-    source: dict[str, Any] | None = None
-    messages: list[dict[str, Any]] = Field(default_factory=list, max_length=Previews.LIMIT)
+class Preset(BaseModel):
+    trigger: dict[str, Any]
 
 
 class Check(BaseModel):
@@ -66,6 +64,11 @@ class Check(BaseModel):
 
 
 class SaveTrigger(BaseModel):
+    """Formularz usługi wyzwalającej XBPM: nazwę i zdarzenie daje platforma, resztę dodatek."""
+
+    name: str = Field(min_length=1, max_length=120)
+    event_name: str = Field(min_length=1, max_length=120)
+    device_id: str = Field(min_length=1, max_length=64)
     trigger: dict[str, Any]
     #: ładunek, z którego projektuje się start procesu
     sample: dict[str, Any] | None = None
@@ -109,6 +112,8 @@ def create_router(host: Any) -> APIRouter:
             "allow_writes": False,
             "allow_keys": False,
             "operations": [],
+            "events": [],
+            "presets": [],
             "mcp_server_id": None,
         }
 
@@ -364,20 +369,56 @@ def create_router(host: Any) -> APIRouter:
         except operations.Invalid as exc:
             raise _bad(str(exc)) from None
 
+    @router.get("/device-options")
+    async def options(q: str = "", limit: int = 20, offset: int = 0, _: Any = admin) -> dict[str, Any]:
+        """Wybór urządzenia w formularzu usługi wyzwalającej."""
+        found = [
+            d for d in (await everything()).values() if q.lower() in f"{d['name']} {d['address']}".lower()
+        ]
+        found.sort(key=lambda d: (not d["saved"], not d["online"], d["name"].lower()))
+        offset, limit = max(offset, 0), min(max(limit, 1), 200)
+        items = [{k: d[k] for k in ("id", "name", "kind", "address", "online")} for d in found]
+        return {"items": items[offset : offset + limit], "total": len(items)}
+
+    async def listed(device: dict[str, Any]) -> list[dict[str, Any]]:
+        return await asyncio.to_thread(events.listenable, device)
+
+    @router.get("/devices/{ident}/events")
+    async def listenable(ident: str, _: Any = admin) -> dict[str, Any]:
+        device = await find(ident)
+        return {"available": can_trigger, "events": await listed(device), "presets": events.presets(device)}
+
+    @router.post("/devices/{ident}/events/discover")
+    async def discover(ident: str, p: Any = admin) -> dict[str, Any]:
+        """AI szuka dalszych odczytów do śledzenia. Zapisane czekają, aż administrator założy na nich usługę."""
+        device = await find(ident)
+        before = {e["id"] for e in await listed(device)}
+        known_now = [events.command_of(o) for o in events.reads(device)]
+        prompt = generator.build_events_prompt(device, known_now)
+        proposed, advice = await propose_with(p, prompt, generator.EVENTS_SYSTEM, "events")
+        good, problems = [], []
+        for raw in proposed[: events.MAX_TRIGGERS]:
+            try:
+                op = operations.validate({**raw, "params": [], "permission": "read"}, device["kind"])
+                if op["type"] not in events.POLLED or op["permission"] != "read":
+                    raise operations.Invalid("to nie jest odczyt")
+            except (operations.Invalid, TypeError, AttributeError) as exc:
+                label = raw.get("name", "?") if isinstance(raw, dict) else "?"
+                problems.append(f"{label}: {exc}")
+                continue
+            if events.request_id(op) not in before and all(events.request_id(o) != events.request_id(op) for o in good):
+                good.append(op)
+        if good:
+            fresh = await find(ident)  # odpowiedź AI trwa, urządzenie mogło się w tym czasie zmienić
+            fresh["events"] = [*(fresh.get("events") or []), *good][-events.MAX_TRIGGERS :]
+            store.put(fresh)
+            device = fresh
+        return {"events": await listed(device), "added": len(good), "rejected": problems, "advice": advice}
+
     @router.get("/devices/{ident}/triggers")
     async def triggers(ident: str, _: Any = admin, s: Any = session) -> dict[str, Any]:
-        device = await find(ident)
-        items = [
-            {
-                **{k: i[k] for k in ("id", "name", "event_name", "enabled", "listener")},
-                "trigger": {
-                    **i["config"]["source"]["trigger"], "name": i["name"], "event_name": i["event_name"],
-                },
-            }
-            for i in await triggers_of(s, ident)
-        ]
-        sources = await asyncio.to_thread(events.describe, device)
-        return {"available": can_trigger, "sources": sources, "items": items}
+        """Usługi wyzwalające urządzenia (znikną razem z nim)."""
+        return {"items": [{"id": i["id"], "name": i["name"]} for i in await triggers_of(s, ident)]}
 
     @router.post("/devices/{ident}/listen")
     async def listen(ident: str, body: Listen, _: Any = admin) -> dict[str, str]:
@@ -401,23 +442,6 @@ def create_router(host: Any) -> APIRouter:
     async def stop_listening(ident: str, listen_id: str, _: Any = admin) -> None:
         previews.stop(listen_id, ident)
 
-    @router.post("/devices/{ident}/triggers/propose")
-    async def propose(ident: str, body: Propose, p: Any = admin) -> dict[str, Any]:
-        """Propozycja od AI na podstawie odebranych komunikatów. Nic nie zapisuje."""
-        device = await find(ident)
-        prompt = generator.build_trigger_prompt(device, body.hint, body.source, body.messages)
-        good, problems = [], []
-        proposed, advice = await propose_with(p, prompt, generator.TRIGGERS_SYSTEM, "triggers")
-        for raw in proposed[: events.MAX_TRIGGERS]:
-            try:
-                trigger = events.validate(raw, device)
-            except (operations.Invalid, TypeError, AttributeError) as exc:
-                label = raw.get("name", "?") if isinstance(raw, dict) else "?"
-                problems.append(f"{label}: {exc}")
-                continue
-            good.append({"trigger": trigger, **events.try_out(trigger, body.messages, device["name"])})
-        return {"triggers": good, "rejected": problems, "advice": advice}
-
     @router.post("/devices/{ident}/triggers/check")
     async def check(ident: str, body: Check, _: Any = admin) -> dict[str, Any]:
         """Które z odebranych komunikatów uruchomią wyzwalacz i co dostanie proces."""
@@ -425,22 +449,63 @@ def create_router(host: Any) -> APIRouter:
         trigger = checked(body.trigger, device)
         return {"trigger": trigger, **events.try_out(trigger, body.messages, device["name"])}
 
-    async def write_trigger(
-        s: Any, p: Any, ident: str, body: SaveTrigger, trigger_id: str | None
-    ) -> dict[str, str]:
+    def proposal(raw: Any, device: dict[str, Any]) -> dict[str, Any]:
+        """Sprawdzona propozycja. Śledzić można tylko odczyt, który jest już na liście urządzenia."""
+        trigger = events.validate(raw, device)
+        request = trigger["source"]["config"].get("request")
+        if request and events.request_id(request) not in {events.request_id(o) for o in events.reads(device)}:
+            raise operations.Invalid("odczyt spoza listy, najpierw użyj „Sprawdź, czy są inne”")
+        return trigger
+
+    @router.post("/devices/{ident}/triggers/propose")
+    async def propose(ident: str, p: Any = admin) -> dict[str, Any]:
+        """Propozycja od AI. Nic nie zapisuje: administrator dodaje wybrane."""
+        device = await find(ident)
+        prompt = generator.build_trigger_prompt(device)
+        proposed, advice = await propose_with(p, prompt, generator.TRIGGERS_SYSTEM, "triggers")
+        good, problems = [], []
+        for raw in proposed[: events.MAX_TRIGGERS]:
+            try:
+                good.append(proposal(raw, device))
+            except (operations.Invalid, TypeError, AttributeError) as exc:
+                label = raw.get("name", "?") if isinstance(raw, dict) else "?"
+                problems.append(f"{label}: {exc}")
+        return {"triggers": good, "rejected": problems, "advice": advice}
+
+    @router.post("/devices/{ident}/presets")
+    async def add_preset(ident: str, body: Preset, _: Any = admin) -> dict[str, Any]:
+        device = await find(ident)
+        try:
+            trigger = proposal(body.trigger, device)
+        except operations.Invalid as exc:
+            raise _bad(str(exc)) from None
+        others = [t for t in device.get("presets") or [] if events.preset_id(t) != events.preset_id(trigger)]
+        device["presets"] = [*others, trigger][-events.MAX_TRIGGERS :]
+        store.put(device)
+        return {"presets": events.presets(device)}
+
+    @router.delete("/devices/{ident}/presets/{preset}")
+    async def remove_preset(ident: str, preset: str, _: Any = admin) -> dict[str, Any]:
+        device = await find(ident)
+        device["presets"] = [t for t in device.get("presets") or [] if events.preset_id(t) != preset]
+        store.put(device)
+        return {"presets": events.presets(device)}
+
+    async def write_trigger(s: Any, p: Any, body: SaveTrigger, trigger_id: str | None) -> dict[str, str]:
         if not can_trigger:
             raise _bad("Wyzwalacze z urządzeń wymagają nowszej wersji XBPM.")
+        ident = body.device_id
         device = await find(ident)
-        trigger = checked(body.trigger, device)
+        trigger = checked({**body.trigger, "name": body.name, "event_name": body.event_name}, device)
         try:
             need_consent(device, trigger["source"])
         except executors.DeviceError as exc:
             raise _bad(str(exc)) from None
         mine = await triggers_of(s, ident)
-        if trigger_id is None and len(mine) >= events.MAX_TRIGGERS:
-            raise _bad(f"Urządzenie może mieć do {events.MAX_TRIGGERS} wyzwalaczy.")
-        if trigger_id is not None and trigger_id not in {i["id"] for i in mine}:
+        if trigger_id is not None and trigger_id not in {i["id"] for i in await triggers_of(s)}:
             raise NotFound("wyzwalacz", trigger_id)
+        if trigger_id not in {i["id"] for i in mine} and len(mine) >= events.MAX_TRIGGERS:
+            raise _bad(f"Urządzenie może mieć do {events.MAX_TRIGGERS} wyzwalaczy.")
         if store.get(ident) is None:
             store.put(device)  # nasłuch w tle czyta urządzenie z danych dodatku
         saved = await host.save_trigger(
@@ -457,24 +522,23 @@ def create_router(host: Any) -> APIRouter:
         await s.commit()
         return {"id": saved}
 
-    @router.post("/devices/{ident}/triggers")
-    async def add_trigger(
-        ident: str, body: SaveTrigger, p: Any = admin, s: Any = session
-    ) -> dict[str, str]:
-        return await write_trigger(s, p, ident, body, None)
-
-    @router.put("/devices/{ident}/triggers/{trigger_id}")
-    async def change_trigger(
-        ident: str, trigger_id: str, body: SaveTrigger, p: Any = admin, s: Any = session
-    ) -> dict[str, str]:
-        return await write_trigger(s, p, ident, body, trigger_id)
-
-    @router.delete("/devices/{ident}/triggers/{trigger_id}", status_code=204)
-    async def remove_trigger(ident: str, trigger_id: str, _: Any = admin, s: Any = session) -> None:
-        if trigger_id not in {i["id"] for i in await triggers_of(s, ident)}:
+    @router.get("/trigger-services/{trigger_id}")
+    async def trigger_service(trigger_id: str, _: Any = admin, s: Any = session) -> dict[str, Any]:
+        found = next((i for i in await triggers_of(s) if i["id"] == trigger_id), None)
+        if found is None:
             raise NotFound("wyzwalacz", trigger_id)
-        await host.delete_trigger(s, trigger_id)
-        await s.commit()
+        source = found["config"]["source"]
+        return {"device_id": source["device_id"], "trigger": source["trigger"]}
+
+    @router.post("/trigger-services")
+    async def add_trigger(body: SaveTrigger, p: Any = admin, s: Any = session) -> dict[str, str]:
+        return await write_trigger(s, p, body, None)
+
+    @router.put("/trigger-services/{trigger_id}")
+    async def change_trigger(
+        trigger_id: str, body: SaveTrigger, p: Any = admin, s: Any = session
+    ) -> dict[str, str]:
+        return await write_trigger(s, p, body, trigger_id)
 
     async def uninstall(s: Any, actor: Any) -> None:
         """Przy usuwaniu dodatku: serwery MCP urządzeń znikają, urządzenia i operacje zostają w danych. Wyzwalacze

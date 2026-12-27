@@ -147,7 +147,7 @@ def poll_change(
 
 
 def presence(device: dict[str, Any], config: dict[str, Any], emit: Emit, ready: Ready) -> None:
-    pause = 3 if device["kind"] in ("serial", "input") else 15
+    pause = config.get("interval_s") or events.presence_interval(device)
     state = discovery.is_present(device)
     ready()
     while True:
