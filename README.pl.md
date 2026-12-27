@@ -27,7 +27,7 @@ generuje operacje.
    sieciowe dodajesz po adresie albo znajdujesz skanem sieci lokalnej `/24`.
 2. Otwórz urządzenie, opcjonalnie je opisz (model, firmware, potrzeby) i kliknij **Generuj operacje**.
 3. Sprawdź, co trafi do urządzenia, zaznacz operacje i zapisz. UDM doda serwer MCP urządzenia.
-4. W karcie **Skille z dostępem** dodaj urządzenie do skilla. Agenci z tym skillem dostają jego narzędzia. Inne
+4. W skillu dodaj serwer MCP urządzenia. Agenci z tym skillem dostają jego narzędzia. Inne
    osoby dostają dostęp, gdy udostępnisz im skill w zwykły sposób.
 5. Operacje możesz przegenerować albo usunąć. Zanim coś zniknie, zobaczysz skille i agentów, których to dotyczy.
 

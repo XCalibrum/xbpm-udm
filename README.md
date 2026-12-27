@@ -28,7 +28,7 @@ operations.
    are added by address or found by scanning a local `/24` network.
 2. Open a device, optionally describe it (model, firmware, what you need) and click **Generate operations**.
 3. Review what would be sent to the device, select operations and save. UDM registers an MCP server for the device.
-4. Under **Skills with access** attach the device to a skill. Agents with that skill get its tools. Share the skill
+4. In a skill, add the device's MCP server. Agents with that skill get its tools. Share the skill
    the usual XBPM way to give other people access.
 5. Regenerate or delete operations at any time. Before anything disappears you see the affected skills and agents.
 

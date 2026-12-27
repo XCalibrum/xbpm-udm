@@ -3,7 +3,7 @@
 import { api, humanMessage, ui } from "@xbpm/sdk";
 import { Ear, Pencil, Plus, Send, Sparkles, Square, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Advice, Missing, Problem } from "./help";
 import { useTexts } from "./texts";
 
@@ -86,7 +86,7 @@ function Editor({ base, draft, setDraft, messages, busy, onSave, onCancel }) {
   }, [base, body, ready]);
   const sample = result?.sample ?? draft.sample ?? null;
   return (
-    <Card title={draft.id ? t("trigger_edit") : t("trigger_new")}>
+    <Card title={draft.id ? t("trigger_edit") : t("trigger_new")} initialCollapsed={false}>
       <InputField label={t("name")} required value={trigger.name} onChange={(name) => set(draft.id || trigger.event_name !== slug(trigger.name) ? { name } : { name, event_name: slug(name) })} />
       <InputField label={t("event_name")} required value={trigger.event_name} onChange={(event_name) => set({ event_name })} />
       <p className="text-xs text-muted">
@@ -144,7 +144,7 @@ function Editor({ base, draft, setDraft, messages, busy, onSave, onCancel }) {
 
 export function Triggers({ device, onConsent }) {
   const t = useTexts();
-  const { Button, Card, LinkButton, Segmented, Switch, TextArea } = ui;
+  const { Button, Card, LinkButton, ProgressIndicator, Segmented, Switch, TextArea } = ui;
   const base = `/x/udm/devices/${device.id}`;
   const [info, setInfo] = useState(null);
   const [type, setType] = useState("");
@@ -156,7 +156,15 @@ export function Triggers({ device, onConsent }) {
   const [heard, setHeard] = useState(null);
   const [hint, setHint] = useState("");
   const [proposal, setProposal] = useState(null);
-  const [draft, setDraft] = useState(null);
+  const [draft, setDraftState] = useState(null);
+  // edytor ma własny adres (`?trigger=`), więc „Wstecz” go zamyka
+  const [params, setParams] = useSearchParams();
+  const editing = params.get("trigger");
+  const setDraft = (next) => {
+    setDraftState(next);
+    const key = next ? (next.id ?? "new") : null;
+    if (key !== editing) setParams(key ? { trigger: key } : {}, { replace: Boolean(editing) });
+  };
   const [saved, setSaved] = useState(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState(null);
@@ -237,10 +245,13 @@ export function Triggers({ device, onConsent }) {
     setInstalling(false);
     if (!missing.length) void startRef.current?.();
   }, [installing, waiting, missing.length]);
-  if (!info) return problem;
+  if (!info) return error ? problem : <ProgressIndicator active />;
+  // po odświeżeniu strony zapisany wyzwalacz otwiera się z adresu
+  const stored = info.items?.find((i) => i.id === editing);
+  const open = editing ? (draft && (draft.id ?? "new") === editing ? draft : stored && { id: stored.id, trigger: stored.trigger, sample: null }) : null;
   if (!info.available)
     return (
-      <Card title={t("triggers")}>
+      <Card title={t("triggers")} collapseKey="udm.triggers">
         <p className="text-sm text-muted">{t("triggers_old_host")}</p>
       </Card>
     );
@@ -299,7 +310,7 @@ export function Triggers({ device, onConsent }) {
 
   return (
     <>
-      <Card title={t("triggers")} info={t("triggers_info")}>
+      <Card title={t("triggers")} info={t("triggers_info")} collapseKey="udm.triggers">
         {problem}
         {saved && (
           <p role="status" className="text-sm text-success">
@@ -395,11 +406,11 @@ export function Triggers({ device, onConsent }) {
             {t("propose")}
           </Button>
         </div>
-        {busy === "propose" && <p className="text-sm text-muted">{t("proposing")}</p>}
+        <ProgressIndicator active={busy === "propose"} step={t("proposing")} />
       </Card>
 
       {proposal && (
-        <Card title={t("proposal")}>
+        <Card title={t("proposal")} initialCollapsed={false}>
           {proposal.rejected.length > 0 && <p className="text-xs text-warning">{t("rejected", { list: proposal.rejected.join("; ") })}</p>}
           <Advice text={proposal.advice} />
           {!proposal.triggers.length && <p className="text-sm text-muted">{t("no_proposals")}</p>}
@@ -424,7 +435,7 @@ export function Triggers({ device, onConsent }) {
         </Card>
       )}
 
-      {draft && <Editor key={draft.id ?? "new"} base={base} draft={draft} setDraft={setDraft} messages={messages} busy={busy === "save"} onSave={save} onCancel={() => setDraft(null)} />}
+      {open && <Editor key={open.id ?? "new"} base={base} draft={open} setDraft={setDraft} messages={messages} busy={busy === "save"} onSave={save} onCancel={() => setDraft(null)} />}
     </>
   );
 }

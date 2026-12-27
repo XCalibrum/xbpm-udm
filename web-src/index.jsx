@@ -3,8 +3,8 @@
 import { api, humanMessage, t as hostText, ui } from "@xbpm/sdk";
 import { useEffect, useState } from "react";
 import { Route, Routes } from "react-router-dom";
-import { DevicePage } from "./device";
-import { DeviceList } from "./list";
+import { DevicePage, TryPage } from "./device";
+import { AddPage, DeviceList, ScanPage } from "./list";
 import { useTexts } from "./texts";
 
 const RUNTIMES = ["claude-cli", "copilot-cli", "cursor-cli", "openai-compatible"];
@@ -13,14 +13,17 @@ export function Page() {
   return (
     <Routes>
       <Route index element={<DeviceList />} />
+      <Route path="new/network" element={<AddPage />} />
+      <Route path="new/scan" element={<ScanPage />} />
       <Route path=":deviceId" element={<DevicePage />} />
+      <Route path=":deviceId/try/:opName" element={<TryPage />} />
     </Routes>
   );
 }
 
 export function Settings() {
   const t = useTexts();
-  const { Alert, ModelField, Segmented } = ui;
+  const { Alert, ModelField, ProgressIndicator, Segmented } = ui;
   const [value, setValue] = useState(null);
   const [error, setError] = useState(null);
   useEffect(() => {
@@ -31,7 +34,7 @@ export function Settings() {
     api("/x/udm/settings", { method: "PUT", body: next }).then(setValue, (e) => setError(humanMessage(e)));
   };
   // trasy dodatku widzi tylko administrator serwera, inni dostają komunikat o braku uprawnień
-  if (!value) return error ? <Alert>{error}</Alert> : null;
+  if (!value) return error ? <Alert>{error}</Alert> : <ProgressIndicator active />;
   return (
     <div className="space-y-3">
       <h3 className="text-sm font-semibold">{t("model")}</h3>

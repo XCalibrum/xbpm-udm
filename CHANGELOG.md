@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+- Adding a network device, scanning and trying an operation are subviews with their own address instead of dialogs, and so is editing a trigger.
+- Loaders while devices are detected, a device is loading and AI is working.
+- Every section of the device page can be collapsed.
+- "Skills with access" is now a "Used by" related list: it only detaches. A skill gets the device in the skill editor.
+- The default model option is named after the XBPM setting it uses.
+
 ## 0.3.0
 - AI explains a failed listen, trigger or operation and gives steps for the server's system. Proposals may include advice about a missing driver, program or setting.
 - A missing helper program (ffmpeg) is installed with one click on Windows (winget) and listening starts on its own. Without the Internet UDM says what to install.

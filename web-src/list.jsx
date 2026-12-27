@@ -2,7 +2,7 @@
 import { api, humanMessage, ui } from "@xbpm/sdk";
 import { Cable, Mouse, Network, Plus, Printer, Radar, RefreshCw, Usb } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useTexts } from "./texts";
 
 export const ICONS = { serial: Cable, usb: Usb, printer: Printer, network: Network, input: Mouse };
@@ -12,16 +12,71 @@ export function Status({ online }) {
   return <span className={online ? "font-medium text-success" : "text-muted"}>{online ? `● ${t("online")}` : `○ ${t("offline")}`}</span>;
 }
 
-export function DeviceList() {
+const HOME = "/addons/udm";
+
+/** Podwidok formularza: wysyłka, błąd i powrót na listę, który nie zostawia wypełnionego formularza w historii. */
+function useSubmit() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const submit = async (action) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (e) {
+      setError(humanMessage(e));
+      setBusy(false);
+    }
+  };
+  return { busy, errors: error ? [error] : [], submit };
+}
+
+export function AddPage() {
   const t = useTexts();
   const navigate = useNavigate();
-  const { Alert, Button, Modal, Page, TextField, Tile, TileGrid, TileIcon } = ui;
+  const { FormPage, InputField } = ui;
+  const { busy, errors, submit } = useSubmit();
+  const [host, setHost] = useState("");
+  const [name, setName] = useState("");
+  const add = () =>
+    submit(async () => {
+      const device = await api("/x/udm/devices", { method: "POST", body: { host: host.trim(), name: name.trim() } });
+      navigate(`${HOME}/${device.id}`, { replace: true });
+    });
+  return (
+    <FormPage title={t("add_title")} crumbs={[{ label: "UDM", to: HOME }]} cancelTo={HOME} busy={busy} errors={errors} onSubmit={add}>
+      <InputField label={t("host")} required value={host} onChange={setHost} />
+      <InputField label={t("name")} value={name} onChange={setName} />
+    </FormPage>
+  );
+}
+
+export function ScanPage() {
+  const t = useTexts();
+  const navigate = useNavigate();
+  const { FormPage, InputField, ProgressIndicator } = ui;
+  const { busy, errors, submit } = useSubmit();
+  const [cidr, setCidr] = useState("192.168.1.0/24");
+  const scan = () =>
+    submit(async () => {
+      const { found } = await api("/x/udm/scan", { method: "POST", body: { cidr: cidr.trim() } });
+      navigate(HOME, { replace: true, state: { found } });
+    });
+  return (
+    <FormPage title={t("scan")} crumbs={[{ label: "UDM", to: HOME }]} cancelTo={HOME} submitLabel={t("scan_run")} busy={busy} errors={errors} onSubmit={scan}>
+      <InputField label={t("cidr")} required value={cidr} onChange={setCidr} />
+      <ProgressIndicator active={busy} step={t("scanning")} />
+    </FormPage>
+  );
+}
+
+export function DeviceList() {
+  const t = useTexts();
+  const found = useLocation().state?.found;
+  const { Alert, Button, LinkButton, Page, ProgressIndicator, Tile, TileGrid, TileIcon } = ui;
   const [items, setItems] = useState(null);
   const [error, setError] = useState(null);
-  const [notice, setNotice] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [dialog, setDialog] = useState(null);
-  const [form, setForm] = useState({ host: "", name: "", cidr: "192.168.1.0/24" });
   const [query, setQuery] = useState("");
 
   const load = useCallback(async (refresh = false) => {
@@ -48,20 +103,6 @@ export function DeviceList() {
     return () => clearInterval(timer);
   }, [load]);
 
-  const add = () =>
-    run(async () => {
-      const device = await api("/x/udm/devices", { method: "POST", body: { host: form.host.trim(), name: form.name.trim() } });
-      setDialog(null);
-      navigate(device.id);
-    });
-  const scan = () =>
-    run(async () => {
-      const { found } = await api("/x/udm/scan", { method: "POST", body: { cidr: form.cidr.trim() } });
-      setDialog(null);
-      setNotice(t("scanned", { count: found }));
-      await load();
-    });
-
   const shown = (items ?? []).filter((d) => `${d.name} ${d.address}`.toLowerCase().includes(query.trim().toLowerCase()));
 
   return (
@@ -69,14 +110,14 @@ export function DeviceList() {
       title="UDM"
       actions={
         <div className="flex flex-wrap gap-2">
-          <Button onClick={() => setDialog("scan")}>
+          <LinkButton to={`${HOME}/new/scan`}>
             <Radar size={14} aria-hidden />
             {t("scan")}
-          </Button>
-          <Button onClick={() => setDialog("add")}>
+          </LinkButton>
+          <LinkButton to={`${HOME}/new/network`}>
             <Plus size={14} aria-hidden />
             {t("add")}
-          </Button>
+          </LinkButton>
           <Button variant="primary" busy={busy} onClick={() => void run(() => load(true))}>
             <RefreshCw size={14} aria-hidden />
             {t("refresh")}
@@ -85,7 +126,9 @@ export function DeviceList() {
       }
     >
       {error && <Alert>{error}</Alert>}
-      {notice && <p className="text-sm text-muted">{notice}</p>}
+      {found !== undefined && <p className="text-sm text-muted">{t("scanned", { count: found })}</p>}
+      {/* pierwsze wykrywanie trwa chwilę; ciche odświeżanie w tle nie miga loaderem */}
+      <ProgressIndicator active={busy || (!items && !error)} step={t("detecting")} />
       <input
         type="search"
         aria-label={t("search")}
@@ -107,19 +150,6 @@ export function DeviceList() {
           />
         ))}
       </TileGrid>
-      <Modal open={dialog === "add"} onOpenChange={(o) => !o && setDialog(null)} title={t("add_title")} actions={<Button variant="primary" busy={busy} onClick={add}>{t("save")}</Button>}>
-        <div className="space-y-3">
-          {error && <Alert>{error}</Alert>}
-          <TextField label={t("host")} value={form.host} onCommit={(host) => setForm((f) => ({ ...f, host }))} />
-          <TextField label={t("name")} value={form.name} onCommit={(name) => setForm((f) => ({ ...f, name }))} />
-        </div>
-      </Modal>
-      <Modal open={dialog === "scan"} onOpenChange={(o) => !o && setDialog(null)} title={t("scan")} actions={<Button variant="primary" busy={busy} onClick={scan}>{t("scan_run")}</Button>}>
-        <div className="space-y-3">
-          {error && <Alert>{error}</Alert>}
-          <TextField label={t("cidr")} value={form.cidr} onCommit={(cidr) => setForm((f) => ({ ...f, cidr }))} />
-        </div>
-      </Modal>
     </Page>
   );
 }

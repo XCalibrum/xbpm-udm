@@ -1,7 +1,7 @@
 {
   "id": "udm",
   "name": "UDM",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "api_version": 1,
   "module": "udm_addon",
   "triggers": { "pl": "Urządzenie", "en": "Device" },

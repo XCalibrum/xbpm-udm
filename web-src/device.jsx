@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { api, humanMessage, ui } from "@xbpm/sdk";
+import { api, humanMessage, t as hostText, ui } from "@xbpm/sdk";
 import { Play, Sparkles, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -31,13 +31,26 @@ function Details({ op }) {
 }
 
 /** Próba operacji przez administratora, tym samym wykonawcą co agent. */
-function TryModal({ deviceId, op, onClose }) {
+export function TryPage() {
   const t = useTexts();
-  const { Button, Modal, TextArea } = ui;
+  const { deviceId, opName } = useParams();
+  const { Alert, Button, Card, Page, ProgressIndicator, TextArea } = ui;
+  const [device, setDevice] = useState(null);
   const [args, setArgs] = useState("{}");
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api(`/x/udm/devices/${deviceId}`).then(setDevice, (e) => setError(humanMessage(e)));
+  }, [deviceId]);
+  const home = { label: "UDM", to: "/addons/udm" };
+  const op = device?.operations.find((o) => o.name === opName);
+  if (!op)
+    return (
+      <Page title={t("try")} crumbs={[home]}>
+        {error ? <Alert>{error}</Alert> : device ? <Alert>{t("no_operations")}</Alert> : <ProgressIndicator active />}
+      </Page>
+    );
   const run = async () => {
     setError(null);
     setResult(null);
@@ -58,71 +71,75 @@ function TryModal({ deviceId, op, onClose }) {
     }
   };
   return (
-    <Modal open onOpenChange={(o) => !o && onClose()} title={`${t("try")}: ${op.title}`} actions={<Button variant="primary" busy={busy} onClick={run}>{t("run")}</Button>}>
-      <div className="space-y-3">
-        <Problem deviceId={deviceId} error={error} context={`${t("try")}: ${op.title} (${op.type})`} />
+    <Page
+      title={`${t("try")}: ${op.title}`}
+      crumbs={[home, { label: device.name, to: `/addons/udm/${deviceId}` }]}
+      actions={
+        <Button variant="primary" busy={busy} onClick={run}>
+          {t("run")}
+        </Button>
+      }
+    >
+      <Card>
+        <Details op={op} />
         {op.params.length > 0 && (
           <>
             <p className="text-xs text-muted">{op.params.map((p) => `${p.name}: ${p.type}`).join(", ")}</p>
             <TextArea mono rows={4} label={t("arguments")} value={args} onChange={setArgs} />
           </>
         )}
+        <Problem deviceId={deviceId} error={error} context={`${t("try")}: ${op.title} (${op.type})`} />
+        <ProgressIndicator active={busy} />
         {result !== null && <pre className="whitespace-pre-wrap break-all font-mono text-xs">{result}</pre>}
-      </div>
-    </Modal>
+      </Card>
+    </Page>
   );
 }
 
-function Skills({ device }) {
+/** Kto korzysta z serwera MCP urządzenia: lista powiązana jak w XBPM, tylko z odpięciem. */
+function UsedBy({ serverId }) {
   const t = useTexts();
-  const { Alert, Button, Card, Switch, TextField } = ui;
-  const [items, setItems] = useState([]);
-  const [query, setQuery] = useState("");
-  const [name, setName] = useState("");
+  const { Alert, ProgressIndicator, RelatedList } = ui;
+  const [items, setItems] = useState(null);
   const [error, setError] = useState(null);
   const load = useCallback(async () => {
-    setItems((await api(`/x/udm/skills?q=${encodeURIComponent(query)}`)).items);
-  }, [query]);
+    const data = await api(`/agents/mcp-servers/${serverId}/usage`);
+    setItems([
+      ...(data.used_by_skills ?? []).map((s) => ({ ...s, type: "skills", kind: "skill", to: `/config/skills/${s.id}` })),
+      // agenci przez skill znikają razem z odpięciem skilla, więc tu są tylko przypięci wprost
+      ...data.used_by_agents.filter((a) => a.direct !== false).map((a) => ({ ...a, type: "agents", kind: "agent", to: `/agents/${a.id}` })),
+    ]);
+  }, [serverId]);
   useEffect(() => {
     load().catch((e) => setError(humanMessage(e)));
   }, [load]);
-  const run = async (action) => {
+  const detach = async (item) => {
     setError(null);
     try {
-      await action();
+      await api(`/${item.type}/${item.id}/links/mcp_servers/${serverId}`, { method: "DELETE" });
       await load();
     } catch (e) {
       setError(humanMessage(e));
     }
   };
-  const serverId = device.mcp_server_id;
+  if (!items) return error ? <Alert>{error}</Alert> : <ProgressIndicator active />;
   return (
-    <Card title={t("skills")} info={t("skills_info")}>
+    <>
       {error && <Alert>{error}</Alert>}
-      <TextField label={t("skill_search")} value={query} onCommit={setQuery} />
-      {items.map((skill) => (
-        <Switch
-          key={skill.id}
-          label={skill.name}
-          checked={skill.mcp_servers.includes(serverId)}
-          onChange={(attached) => void run(() => api(`/x/udm/devices/${device.id}/skills/${skill.id}`, { method: "PUT", body: { attached } }))}
-        />
-      ))}
-      <div className="flex flex-wrap items-end gap-2">
-        <TextField label={t("new_skill")} value={name} onCommit={setName} />
-        <Button
-          disabled={!name.trim()}
-          onClick={() =>
-            void run(async () => {
-              await api(`/x/udm/devices/${device.id}/skills`, { method: "POST", body: { name: name.trim() } });
-              setName("");
-            })
-          }
-        >
-          {t("create_skill")}
-        </Button>
-      </div>
-    </Card>
+      <RelatedList
+        label={hostText("library.used_by_names")}
+        collapseKey="udm.used_by"
+        empty={t("used_by_empty")}
+        items={items.map((item) => ({
+          id: `${item.type}-${item.id}`,
+          name: item.name,
+          kind: hostText(`related.kind.${item.kind}`),
+          to: item.to,
+          onRemove: () => void detach(item),
+          removeLabel: hostText("library.detach", { name: item.name }),
+        }))}
+      />
+    </>
   );
 }
 
@@ -130,13 +147,12 @@ export function DevicePage() {
   const t = useTexts();
   const navigate = useNavigate();
   const { deviceId } = useParams();
-  const { Alert, Button, Card, Modal, Page, Switch, TextArea, TextField } = ui;
+  const { Alert, Button, Card, LinkButton, Modal, Page, ProgressIndicator, Switch, TextArea, TextField } = ui;
   const [device, setDevice] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState("");
   const [hint, setHint] = useState("");
   const [proposal, setProposal] = useState(null);
-  const [trying, setTrying] = useState(null);
   /** usunięcie czekające na potwierdzenie: co zniknie, skąd i czym to zrobić */
   const [pending, setPending] = useState(null);
   const base = `/x/udm/devices/${deviceId}`;
@@ -160,7 +176,7 @@ export function DevicePage() {
     }
   };
 
-  if (!device) return <Page title="UDM" crumbs={[{ label: "UDM", to: "/addons/udm" }]}>{error && <Alert>{error}</Alert>}</Page>;
+  if (!device) return <Page title="UDM" crumbs={[{ label: "UDM", to: "/addons/udm" }]}>{error ? <Alert>{error}</Alert> : <ProgressIndicator active step={t("loading_device")} />}</Page>;
 
   const change = (body) => run("change", async () => setDevice(await api(base, { method: "PATCH", body })));
   const save = (operations) =>
@@ -218,7 +234,7 @@ export function DevicePage() {
       }
     >
       {error && <Alert>{error}</Alert>}
-      <Card title={t("device")}>
+      <Card title={t("device")} collapseKey="udm.device">
         <p className="text-sm">
           <Status online={device.online} /> · {t(`kind.${device.kind}`)}
         </p>
@@ -230,7 +246,7 @@ export function DevicePage() {
         <Switch label={t("writes")} info={t("writes_info")} checked={device.allow_writes} onChange={(allow_writes) => void change({ allow_writes })} />
       </Card>
 
-      <Card title={device.operations.length ? t("regenerate") : t("generate")}>
+      <Card title={device.operations.length ? t("regenerate") : t("generate")} collapseKey="udm.generate">
         <TextArea rows={3} label={t("hint")} value={hint} onChange={setHint} />
         <div>
           <Button variant="primary" busy={busy === "generate"} onClick={generate}>
@@ -238,11 +254,11 @@ export function DevicePage() {
             {device.operations.length ? t("regenerate") : t("generate")}
           </Button>
         </div>
-        {busy === "generate" && <p className="text-sm text-muted">{t("generating")}</p>}
+        <ProgressIndicator active={busy === "generate"} step={t("generating")} />
       </Card>
 
       {proposal && (
-        <Card title={t("proposal")}>
+        <Card title={t("proposal")} initialCollapsed={false}>
           <Advice text={proposal.advice} />
           {proposal.rejected.length > 0 && <p className="text-xs text-warning">{t("rejected", { list: proposal.rejected.join("; ") })}</p>}
           {proposal.rows.map((row, index) => (
@@ -268,16 +284,16 @@ export function DevicePage() {
         </Card>
       )}
 
-      <Card title={t("operations")}>
+      <Card title={t("operations")} collapseKey="udm.operations">
         {!device.operations.length && <p className="text-sm text-muted">{t("no_operations")}</p>}
         {device.server && <p className="text-xs text-muted">{t("server", { name: device.server.name })}</p>}
         {device.server?.error && <Alert>{t("server_error", { error: device.server.error })}</Alert>}
         {device.operations.map((op) => (
           <div key={op.name} className="flex items-start gap-2">
             <Details op={op} />
-            <Button variant="ghost" aria-label={`${t("try")}: ${op.title}`} onClick={() => setTrying(op)}>
+            <LinkButton variant="ghost" aria-label={`${t("try")}: ${op.title}`} to={`/addons/udm/${deviceId}/try/${op.name}`}>
               <Play size={14} aria-hidden />
-            </Button>
+            </LinkButton>
             <Button variant="ghost" aria-label={t("delete_op", { name: op.title })} onClick={() => void confirmRemoval([op.name], () => save(device.operations.filter((o) => o.name !== op.name)))}>
               <Trash2 size={14} aria-hidden />
             </Button>
@@ -292,11 +308,9 @@ export function DevicePage() {
         )}
       </Card>
 
-      {device.mcp_server_id && <Skills key={device.mcp_server_id} device={device} />}
+      {device.mcp_server_id && <UsedBy key={device.mcp_server_id} serverId={device.mcp_server_id} />}
 
       <Triggers key={device.id} device={device} onConsent={(allow_keys) => void change({ allow_keys })} />
-
-      {trying && <TryModal deviceId={deviceId} op={trying} onClose={() => setTrying(null)} />}
 
       {pending && (
         <Modal

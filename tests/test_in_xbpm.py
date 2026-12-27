@@ -70,13 +70,14 @@ async def test_whole_flow(client, container, settings, tmp_path, monkeypatch):
     refused = await client.post(f"{base}/operations/home/run", json={})
     assert refused.status_code == 422 and "zapis jest wyłączony" in refused.text
 
-    assert (await client.post(f"{base}/skills", json={"name": "Obsługa frezarki"})).status_code == 204
+    skill = {"name": "Obsługa frezarki", "instructions": "Obsłuż frezarkę.", "mcp_servers": [server_id]}
+    assert (await client.post("/api/skills", json=skill)).status_code == 201
     usage = (await client.get(f"{base}/usage")).json()
     assert [s["name"] for s in usage["skills"]] == ["Obsługa frezarki"]
 
     emptied = await client.put(f"{base}/operations", json={"operations": []})
     assert emptied.json()["mcp_server_id"] is None
-    skills = (await client.get("/api/x/udm/skills")).json()["items"]
+    skills = (await client.get("/api/skills")).json()["items"]
     assert skills[0]["mcp_servers"] == []
 
     await client.put(f"{base}/operations", json={"operations": proposal["operations"]})

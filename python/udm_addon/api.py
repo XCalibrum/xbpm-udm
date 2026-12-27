@@ -77,14 +77,6 @@ class Help(BaseModel):
     context: str = Field(default="", max_length=300)
 
 
-class Attach(BaseModel):
-    attached: bool
-
-
-class NewSkill(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
-
-
 class Model(BaseModel):
     runtime: str = Field(default="", max_length=40)
     model: str = Field(default="", max_length=200)
@@ -304,30 +296,6 @@ def create_router(host: Any) -> APIRouter:
         if not device["mcp_server_id"]:
             return {"skills": [], "agents": []}
         return await host.mcp_server_usage(s, p, device["mcp_server_id"])
-
-    @router.get("/skills")
-    async def skills(q: str = "", p: Any = admin, s: Any = session) -> dict[str, Any]:
-        return {"items": await host.skills(s, p, q)}
-
-    async def server_of(ident: str) -> str:
-        device = await find(ident)
-        if not device["mcp_server_id"]:
-            raise _bad("Najpierw zapisz operacje urządzenia.")
-        return str(device["mcp_server_id"])
-
-    @router.put("/devices/{ident}/skills/{skill_id}", status_code=204)
-    async def attach(
-        ident: str, skill_id: str, body: Attach, p: Any = admin, s: Any = session
-    ) -> None:
-        await host.set_skill_server(s, p, skill_id, await server_of(ident), body.attached)
-        await s.commit()
-
-    @router.post("/devices/{ident}/skills", status_code=204)
-    async def new_skill(ident: str, body: NewSkill, p: Any = admin, s: Any = session) -> None:
-        device = await find(ident)
-        instructions = f"Narzędzia tego skilla obsługują urządzenie „{device['name']}”."
-        await host.create_skill(s, p, body.name.strip(), instructions, await server_of(ident))
-        await s.commit()
 
     @router.get("/settings")
     async def settings(_: Any = admin) -> dict[str, str]:
