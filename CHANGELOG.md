@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.2
+- The device list works like other XBPM lists: tiles or table, search, filters by status and kind, sorting, letters, pages and your own views.
+
 ## 0.5.1
 - The chat on the screen (XBPM with screen assistant hooks) can use the list of devices (search) and the add and scan forms. Older XBPM works as before.
 
