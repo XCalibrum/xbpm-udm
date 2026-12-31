@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- The chat on the screen (XBPM with screen assistant hooks) can use the list of devices (search) and the add and scan forms. Older XBPM works as before.
+
 ## 0.5.0
 - Ready operations without AI for a robot arm and for a camera: **Generate operations** recognises the arm (ACEBOTT QD022
   with the vendor firmware over Wi-Fi, or the XBPM sketch over USB) and the camera.

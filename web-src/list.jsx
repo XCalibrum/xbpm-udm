@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { api, humanMessage, ui, useLocale } from "@xbpm/sdk";
+import { api, assistant, humanMessage, t as host, ui, useLocale } from "@xbpm/sdk";
 import { Bot, Cable, Mouse, Network, Plus, Printer, Radar, RefreshCw, Usb } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -13,6 +13,9 @@ export function Status({ online }) {
 }
 
 const HOME = "/addons/udm";
+// czat na ekranie (nowszy XBPM): bez niego agent zna tylko adres i tytuł
+const useList = assistant?.useAssistantList ?? (() => {});
+const useForm = assistant?.useAssistantForm ?? (() => {});
 
 /** Podwidok formularza: wysyłka, błąd i powrót na listę, który nie zostawia wypełnionego formularza w historii. */
 function useSubmit() {
@@ -43,6 +46,7 @@ export function AddPage() {
       const device = await api("/x/udm/devices", { method: "POST", body: { host: host.trim(), name: name.trim() } });
       navigate(`${HOME}/${device.id}`, { replace: true });
     });
+  useForm({ fields: [assistant?.textField("host", t("host"), host, setHost, { required: true }), assistant?.textField("name", t("name"), name, setName)] });
   return (
     <FormPage title={t("add_title")} crumbs={[{ label: "UDM", to: HOME }]} cancelTo={HOME} busy={busy} errors={errors} onSubmit={add}>
       <InputField label={t("host")} required value={host} onChange={setHost} />
@@ -62,6 +66,7 @@ export function ScanPage() {
       const { found } = await api("/x/udm/scan", { method: "POST", body: { cidr: cidr.trim() } });
       navigate(HOME, { replace: true, state: { found } });
     });
+  useForm({ fields: [assistant?.textField("cidr", t("cidr"), cidr, setCidr, { required: true })] });
   return (
     <FormPage title={t("scan")} crumbs={[{ label: "UDM", to: HOME }]} cancelTo={HOME} submitLabel={t("scan_run")} busy={busy} errors={errors} onSubmit={scan}>
       <InputField label={t("cidr")} required value={cidr} onChange={setCidr} />
@@ -106,6 +111,15 @@ export function DeviceList() {
   }, [load]);
 
   const shown = (items ?? []).filter((d) => `${d.name} ${d.address}`.toLowerCase().includes(query.trim().toLowerCase()));
+
+  useList({
+    params: [assistant?.searchParam(host, query, setQuery)],
+    total: shown.length,
+    items: shown.map((d) => ({ id: d.id, name: d.name })),
+    open: `${HOME}/{id}`,
+    ready: !!items,
+    refresh: () => void load(),
+  });
 
   return (
     <Page
